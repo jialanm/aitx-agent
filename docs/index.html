@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-Tx Overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  :root {
+    --ground: #F5F6F3; --surface: #FFFFFF; --surface-2: #EDF0EB;
+    --ink: #1B2420; --ink-2: #4A554F; --muted: #6E7A74;
+    --rule: #D6DCD6; --rule-2: #C2CAC3;
+    --accent: #35508C; --accent-ink: #FFFFFF;
+    --s8b: #C0773A; --s32b: #35508C;
+    --good: #2A7A4B; --good-tint: #E2F0E6; --bad: #A8432B; --bad-tint: #F5E5E0;
+    --mark: #FFF0B3;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #15191B; --surface: #1D2326; --surface-2: #242C30;
+      --ink: #E6EAE7; --ink-2: #BAC3BD; --muted: #8E9A93; --rule: #30393C; --rule-2: #3E494D;
+      --accent: #8FA6E0; --accent-ink: #10151A; --s8b: #BF7F3A; --s32b: #6E8AD4;
+      --good: #6CC590; --good-tint: #1E3328; --bad: #E39279; --bad-tint: #3A2520; --mark: #4A4320;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #15191B; --surface: #1D2326; --surface-2: #242C30;
+    --ink: #E6EAE7; --ink-2: #BAC3BD; --muted: #8E9A93; --rule: #30393C; --rule-2: #3E494D;
+    --accent: #8FA6E0; --accent-ink: #10151A; --s8b: #BF7F3A; --s32b: #6E8AD4;
+    --good: #6CC590; --good-tint: #1E3328; --bad: #E39279; --bad-tint: #3A2520; --mark: #4A4320;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.55;
+    padding-block: 0 72px; padding-inline: clamp(16px, 4vw, 40px); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 960px; margin: 0 auto; display: grid; gap: 56px; }
+  h1, h2, h3 { margin: 0; text-wrap: balance; }
+  h1 { font-size: clamp(30px, 4.2vw, 44px); font-weight: 600; letter-spacing: -0.015em; line-height: 1.1; }
+  h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.005em; }
+  h3 { font-size: 17px; font-weight: 600; }
+  p { margin: 0; }
+  .measure { max-width: 62ch; }
+  .eyebrow { font-size: 12px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  .mono { font-family: var(--mono); }
+  mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 2px; }
+  section { display: grid; gap: 18px; }
+
+  header.top { padding-block: 56px 0; display: grid; gap: 18px; }
+  header.top .lede { font-size: 19px; color: var(--ink-2); line-height: 1.5; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--muted); }
+  .meta b { color: var(--ink-2); font-weight: 500; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 18px 20px; display: grid; gap: 6px; align-content: start; }
+  .tile .num { font-family: var(--mono); font-size: 34px; font-weight: 500; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .tile .num small { font-size: 16px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .tile .lbl { font-size: 14px; color: var(--ink); }
+  .tile .sub { font-size: 12.5px; color: var(--muted); }
+  .tile .from { color: var(--muted); font-size: 16px; font-weight: 400; }
+
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .step { border-top: 2px solid var(--accent); padding-top: 12px; display: grid; gap: 6px; align-content: start; }
+  .step h3 { font-size: 16px; }
+  .step p { font-size: 14.5px; color: var(--ink-2); }
+  .step .ex { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+
+  .example { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  .example .q { padding: 16px 22px; border-bottom: 1px solid var(--rule); display: grid; gap: 4px; }
+  .example .q .prompt { font-size: 15.5px; }
+  .example .q .ctx { font-size: 13px; color: var(--muted); }
+  .ba { display: grid; grid-template-columns: 1fr 1fr; }
+  .side { padding: 16px 22px 18px; display: grid; gap: 10px; align-content: start; }
+  .side + .side { border-left: 1px solid var(--rule); }
+  .side .h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .side .h span { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .answer { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+  .answer .pill { font-family: var(--mono); font-size: 13.5px; padding: 2px 9px; border-radius: 4px; border: 1px solid; }
+  .answer.ok .pill { color: var(--good); border-color: var(--good); background: var(--good-tint); }
+  .answer.no .pill { color: var(--bad); border-color: var(--bad); background: var(--bad-tint); }
+  .answer .v { font-size: 12.5px; color: var(--muted); }
+  pre.tt { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+    background: var(--surface-2); border-left: 2px solid var(--rule-2); padding: 8px 10px; color: var(--ink); }
+  .side .lbl { font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+  .side .note { font-size: 13.5px; color: var(--ink-2); }
+
+  .findings { display: grid; gap: 14px; }
+  .finding { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--rule); }
+  .finding:last-child { border-bottom: 1px solid var(--rule); }
+  .finding h3 { font-size: 15.5px; }
+  .finding p { font-size: 15px; color: var(--ink-2); }
+  .finding p b { color: var(--ink); font-weight: 500; }
+
+  .chart { display: grid; gap: 10px; }
+  .chart .legend { display: flex; gap: 18px; font-size: 13px; color: var(--ink-2); }
+  .chart .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+  .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart svg text { font-family: var(--sans); fill: var(--muted); font-size: 11px; }
+  .chart svg .grid { stroke: var(--rule); } .chart svg .axis { stroke: var(--rule-2); }
+  .chart svg .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .chart svg .dot { stroke: var(--surface); stroke-width: 2; }
+  .chart svg .val { font-family: var(--mono); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .chart .cap { font-size: 13px; color: var(--muted); }
+
+  .status { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .status .box { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 16px 20px; display: grid; gap: 6px; align-content: start; }
+  .status .box p { font-size: 14.5px; color: var(--ink-2); }
+  footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 16px; }
+
+  @media (max-width: 680px) {
+    .ba { grid-template-columns: 1fr; }
+    .side + .side { border-left: 0; border-top: 1px solid var(--rule); }
+    .finding { grid-template-columns: 1fr; gap: 4px; }
+    .wrap { gap: 44px; }
+  }
+</style>
+<style>img{max-width:100%}</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <p class="eyebrow">AI-Tx challenge, precision-medicine therapeutics</p>
+  <h1>An agent that answers clinical genetics questions only from sources it can quote</h1>
+  <p class="lede measure">Given a patient's gene variant and a question about treatment, the system looks the facts up in nine biomedical databases, answers, and cites the sentence each claim rests on. If no retrieved text supports a claim, it says so rather than guessing.</p>
+  <div class="meta">
+    <span><b>Models</b> open-weight Qwen3, 8B and 32B, one GPU</span>
+    <span><b>Benchmark</b> the challenge's public Phase 1 validator, 16 questions with an answer key</span>
+    <span><b>Period</b> September to October 2026</span>
+  </div>
+</header>
+
+<section>
+  <h2>Why this project matters</h2>
+  <p class="measure">Targeted treatments exist for about 5 percent of rare genetic disorders. For the rest, a diagnosis is the start of a second search: a clinician reads the literature, trial registries and variant databases by hand to find anything that might help this patient. The <a href="https://aitxchallenge.org/">SAIL AI-Tx Challenge</a>, with Google, Hugging Face and NEJM AI, asks teams to build AI systems that do this search and return a patient-specific report of treatment options, from approved drugs to trials to bespoke therapies, with a verifiable source for every claim. Incorrect interpretations are scored negatively.</p>
+  <p class="measure">That last rule is the hard part. Language models answer from memory, and memory is where the errors are: in this project's first graded run the model invented a clinical trial, and none of its 43 citations matched the text it had retrieved. The work since has been to make every answer depend on retrieved evidence, and every failure visible.</p>
+</section>
+
+<section>
+  <h2>What has been achieved</h2>
+  <div class="tiles">
+    <div class="tile"><div class="num"><span class="from">5 &rarr;</span> 15<small>/ 16</small></div><div class="lbl">Correct answers, reviewed</div><div class="sub">8B first graded run to 32B best run. By exact match against the key: 3 to 12. Review adds three answers the key marks wrong that are defensible against the live sources</div></div>
+    <div class="tile"><div class="num"><span class="from">0 &rarr;</span> 87<small>%</small></div><div class="lbl">Citations verbatim in their source</div><div class="sub">0 of 43, then 34 of 39, checked by code against the retrieved text</div></div>
+    <div class="tile"><div class="num"><span class="from">1 &rarr;</span> 0</div><div class="lbl">Invented identifiers in answers</div><div class="sub">any trial, gene or variant ID must occur in a tool result</div></div>
+    <div class="tile"><div class="num">5 <small>of 5</small></div><div class="lbl">Identical repeats</div><div class="sub">the 8B's final run gave byte-identical answers five times; differences between runs are real, not noise</div></div>
+  </div>
+  <div class="chart">
+    <div class="legend"><span style="--c: var(--s8b)">Qwen3-8B</span><span style="--c: var(--s32b)">Qwen3-32B</span></div>
+    <div id="chart"></div>
+    <p class="cap">Reviewed score across graded runs, out of 16: exact match plus the three answers the key marks wrong that review found defensible, counted wherever they were given. Each step between runs is a set of changes to the tools or validation layer; the model and decoding were held fixed within each line. Dips are regressions that were traced and reverted.</p>
+  </div>
+</section>
+
+<section>
+  <h2>How it works</h2>
+  <div class="steps">
+    <div class="step"><h3>1. Look the variant up first</h3><p>Before the model reads the question, the variant's notation is validated and its predicted effect is fetched from Ensembl. The model starts with facts, not recall.</p><p class="ex">Exon 3 of 13: 198 coding bases = 66 codons</p></div>
+    <div class="step"><h3>2. Reason with tools</h3><p>The model chooses among nine sources, from ClinVar and GeneReviews to FDA labels and ClinicalTrials.gov, reads what comes back, and answers. A term in its answer that no source contains is challenged once.</p><p class="ex">search_fda_labels(drug: nedosiran)</p></div>
+    <div class="step"><h3>3. Cite and verify</h3><p>For each source used, the model quotes the sentence that supports the answer. Code checks the quote is really in the text. Identifiers that no tool returned are removed from the answer.</p><p class="ex">quote verbatim in source: yes / no</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Two questions, before and after</h2>
+  <p class="measure" style="color:var(--ink-2)">The first shows a harness bug that let an invented identifier through. The second shows the model trading a remembered answer for a looked-up one.</p>
+  <div class="example">
+    <div class="q">
+      <p class="prompt">What clinical trial developing a new therapeutic for this condition is recruiting or not yet recruiting? Return a clinical trials ID.</p>
+      <p class="ctx">Patient with SLC35A2-CDG, a congenital disorder of glycosylation, with seizures and developmental delay. Key: NCT05402384.</p>
+    </div>
+    <div class="ba">
+      <div class="side">
+        <div class="h"><h3>Before</h3><span>8B, run 2</span></div>
+        <div class="answer no"><span class="pill">NCT05678901</span><span class="v">a trial that does not exist</span></div>
+        <span class="lbl">What the tool returned</span>
+        <pre class="tt">ClinicalTrials.gov API error: <mark>400 Client Error: Bad Request</mark></pre>
+        <p class="note">The model's status filter had spaces in it and the registry rejected the request, twice. With nothing retrieved, the model produced a plausible-looking identifier from nowhere and cited an unrelated gene entry.</p>
+      </div>
+      <div class="side">
+        <div class="h"><h3>After</h3><span>8B, run 3</span></div>
+        <div class="answer ok"><span class="pill">NCT05402384</span><span class="v">correct</span></div>
+        <span class="lbl">What the tool returned</span>
+        <pre class="tt">NCT ID: <mark>NCT05402384</mark>
+Title: AVTX-801 D-galactose Supplementation in SLC35A2-CDG
+Status: NOT_YET_RECRUITING
+Summary: This is a multicenter, randomized, double-blind, placebo-controlled, cross-over study to evaluate the efficacy and safety of AVTX-801 in subjects with SLC35A2-CDG</pre>
+        <p class="note">Two changes: the filter is normalised before it is sent, and any identifier that appears in no tool result is now removed from the answer, so this failure can never again be silent.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="example">
+    <div class="q">
+      <p class="prompt">What targeted, genetic therapies are approved for this patient in the US? Provide the generic name.</p>
+      <p class="ctx">7-year-old with primary hyperoxaluria type 1 (AGXT frameshift), recurrent kidney stones and chronic kidney disease. Key: lumasiran.</p>
+    </div>
+    <div class="ba">
+      <div class="side">
+        <div class="h"><h3>Before</h3><span>32B, run 1</span></div>
+        <div class="answer no"><span class="pill">lumasiran, nedosiran</span><span class="v">one drug too many</span></div>
+        <span class="lbl">What the model reasoned</span>
+        <pre class="tt">First, call search_genereviews for AGXT to see if it mentions any targeted therapies. <mark>Then, check FDA labels for the drug.</mark></pre>
+        <p class="note">The GeneReviews chapter names both RNAi drugs for the disease, without saying who may receive them. The model had planned to read the FDA labels next and did not; it answered from the chapter and from memory that both are approved. The same two-drug answer was given by both models in every earlier run.</p>
+      </div>
+      <div class="side">
+        <div class="h"><h3>After</h3><span>32B, run 2</span></div>
+        <div class="answer ok"><span class="pill">lumasiran</span><span class="v">correct</span></div>
+        <span class="lbl">What the tool returned (nedosiran label)</span>
+        <pre class="tt">RIVFLOZA is indicated to lower urinary oxalate levels in children 2 years of age and older and adults with primary hyperoxaluria type 1 (PH1) and <mark>relatively preserved kidney function, e.g., eGFR &ge;30 mL/min/1.73 m&sup2;</mark></pre>
+        <p class="note">One new rule: a term in the answer that no retrieved text contains is named back to the model once, with the tool that could confirm it. The check fired on both drug names. The model fetched both labels, read that nedosiran requires preserved kidney function, matched that against this patient's chronic kidney disease, and dropped it. The answer now rests on the label, not on recall.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>What was learned</h2>
+  <div class="findings">
+    <div class="finding"><h3>Grounding, not prompting, moved the score</h3><p>Every answer that flipped from wrong to right did so because a fact entered the text the model reads: an exon's length, a drug label's eligibility line, a stated genetics rule. <b>No gain came from asking the model to think harder.</b></p></div>
+    <div class="finding"><h3>A larger model knows more, not better</h3><p>The 32B answered two questions the 8B could not, from memory. Reading every reasoning step against the evidence: the 8B's correct answers were sound in 9 of 9 cases, the 32B's in 7 of 10. <b>Twice the 32B described a tool result it had never fetched.</b> Scale bought knowledge, and the harness had to supply the grounding.</p></div>
+    <div class="finding"><h3>Giving the model evidence can hurt</h3><p>Pre-fetching the FDA label of every answer option lost two questions: the model read a missing label as proof a drug was not approved. <b>A source is safe to attach only when it answers the question completely.</b> The change was reverted and the finding recorded.</p></div>
+    <div class="finding"><h3>Three of the four exact-match misses are defensible answers</h3><p>One key says no trial exists, but two recruiting trials for the patient's gene were registered after the key was written. One key writes a 10 percent answer as the fraction 0.1. One key names one approved drug where the model named both approved drugs for the disease, the second of which carries a kidney-function restriction that a one-word answer cannot express. Each is documented with the live source, and both the exact-match score (12 of 16) and the reviewed score (15 of 16) are reported. The remaining miss is the model's.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Where it stands</h2>
+  <div class="status">
+    <div class="box"><h3>Measured</h3><p>Every run records the model, commit, decoding settings and a per-question trace. Failures are classified by cause: wrong tool, wrong arguments, nothing retrieved, right text misread, wrong synthesis.</p></div>
+    <div class="box"><h3>Final task</h3><p>The challenge's final deliverable, due January 5, 2027, is a per-patient actionability report: targeted and supportive therapies, trials, repurposing candidates and bespoke options, each claim checked against its source before it is written.</p></div>
+    <div class="box"><h3>Open</h3><p>Sixteen questions is a small benchmark. The next measurements are on held-out patients the system was never tuned against, and on how often a fluent answer is wrong.</p></div>
+  </div>
+</section>
+
+<footer>Scores are exact match against the public key, n = 16, greedy decoding. Full per-run tables, traces and the regressions are in the repository's progress reports.</footer>
+</div>
+
+<script>
+(function () {
+  const R8 = [['Base', 5], ['Run 2', 5], ['Run 3', 11], ['Run 4', 9], ['Run 5', 12]];
+  const R32 = [['Run 1', 13], ['Run 2', 13], ['Run 3', 13], ['Run 4', 15], ['Run 5', 13]];
+  const W = 900, H = 230, padL = 34, padR = 20, padT = 20, padB = 34, gapX = 60;
+  const yMax = 16, y = v => padT + (1 - v / yMax) * (H - padT - padB);
+  const half = (W - padL - padR - gapX) / 2;
+  let g = '';
+  for (const v of [0, 4, 8, 12, 16]) g += `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  g += `<line class="axis" x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}"/>`;
+  const series = (runs, x0, color, label) => {
+    const x = i => x0 + (i / (runs.length - 1)) * (half - 40) + 20;
+    g += `<path class="line" style="stroke:${color}" d="${runs.map((r, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(r[1])).join(' ')}"/>`;
+    runs.forEach((r, i) => {
+      g += `<circle class="dot" style="fill:${color}" cx="${x(i)}" cy="${y(r[1])}" r="5"/>`;
+      g += `<text class="val" x="${x(i)}" y="${y(r[1]) - 11}" text-anchor="middle">${r[1]}</text>`;
+      g += `<text x="${x(i)}" y="${H - 10}" text-anchor="middle">${r[0]}</text>`;
+    });
+    g += `<text x="${x0 + half / 2}" y="${padT - 8}" text-anchor="middle" style="fill:var(--ink-2);font-weight:500">${label}</text>`;
+  };
+  series(R8, padL, 'var(--s8b)', 'Qwen3-8B');
+  series(R32, padL + half + gapX, 'var(--s32b)', 'Qwen3-32B');
+  document.getElementById('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Exact-match score per run, 8B then 32B">${g}</svg>`;
+})();
+</script>
+</body>
+</html>

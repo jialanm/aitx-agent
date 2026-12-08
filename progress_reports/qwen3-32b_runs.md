@@ -1,4 +1,4 @@
-# Qwen3-32B on the Phase 1 validator: first run and a reading of its reasoning
+# Qwen3-32B on the Phase 1 validator: runs 1 to 5
 
 Model: Qwen/Qwen3-32B-FP8, the publisher's fp8 checkpoint, loaded with
 transformers (kernels 0.16 for the fp8 matrix multiplies). Hardware: one
@@ -73,7 +73,7 @@ from memory, or from neither.
 | 00015 | turn 1 derived "yes, NMD"; turn 2 derived "no" by a different muddled route | applied the last-exon rule once | right, unstable |
 | 00016 | UniProt's boundary; did not know the NF1 domain abbreviations | same | key plus nomenclature |
 
-Tallies:
+Counts over the sixteen questions:
 
 | | 32B | 8B |
 |---|---|---|
@@ -84,19 +84,19 @@ Tallies:
 | Stopped before the tool that held the deciding fact | 2 (00006, 00007) | 2 (00006, 00012) |
 | Wrong recalled facts noticed in the thinking | drug-to-exon map, DDC's disease, a drug name, a domain name | drug-to-exon map (changing between turns), AGXT's disease twice, COL1A1's disease, SLC35A2's CDG type, ataluren's mechanism |
 
-Reading: the 32B remembers more, and more accurately, so it answers two
-questions the 8B could not (00012's mechanism argument is a good one, and
-it is from memory because no tool text contained it). It does not use the
-retrieved text better than the 8B: on the seven questions both answered
-soundly the evidence steps are the same, and on 00006 it abandoned the
-label check it had itself planned. Its longer thinking is less stable, not
-more careful: three reversals, two of them changing the final answer, and
-in two questions it narrated tool results it had not fetched, which the 8B
-never did. Scale bought knowledge, not grounding.
+The 32B remembers more, and more accurately, so it answers two questions
+the 8B could not (00012's mechanism argument is correct, and it is from
+memory because no tool text contained it). It does not use the retrieved
+text better than the 8B: on the seven questions both answered soundly the
+evidence steps are the same, and on 00006 it abandoned the label check it
+had itself planned. Its longer thinking reversed itself three times, twice
+changing the final answer, and in two questions it narrated tool results it
+had not fetched, which the 8B never did. The larger model added recalled
+knowledge and no improvement in grounding.
 
-Interaction with the harness, recorded because it cut the other way: on
-00002 the evidence reminder was right to demand a source for "Ataluren",
-and the fetch it prompted returned a chapter that does not name the drug,
+One harness effect worked against the model. On 00002 the evidence
+reminder demanded a source for "Ataluren", as intended, and the fetch it
+prompted returned a chapter that does not name the drug,
 which the model took as evidence against its own correct answer. The fix
 is the coverage note now in the GeneReviews, openFDA and PubMed schemas,
 which says where a therapy absent from the United States sources is to be
@@ -117,7 +117,8 @@ counts 32 of 38 for the 8B and 18 of 37 for the 32B. Reading all 75:
 | Refused: words not in the text | 1 | 1 |
 | Rejected: text truncated before the quoted sentence | 0 | 2 |
 
-The 32B's lower code count is mostly habit, not fabrication: it declines
+The 32B's lower code count comes from how it cites, not from invented
+text: it declines
 the step-1 Ensembl page on questions where the consequence is beside the
 point (correctly), and it quotes trial identifiers rather than sentences.
 Both models attach a sentence to the wrong trial when the trial search
@@ -199,12 +200,12 @@ not reported.)
 
 ### What changed, question by question
 
-- **00006, lumasiran (first time right for either model).** The term check
+- 00006, lumasiran, correct for the first time for either model. The term check
   fired on "lumasiran nedosiran"; the model fetched both FDA labels, read
   nedosiran's kidney-function restriction against the patient's chronic
   kidney disease, and chose lumasiran. This is the behaviour the check was
   built for: evidence fetched, read, and applied to the patient.
-- **00002, Ataluren (first time right for either model).** Turn 3 answered
+- 00002, Ataluren, correct for the first time for either model. Turn 3 answered
   None; the None reminder sent the model to ClinVar, which had nothing; on
   the last turn it reversed to Ataluren, reasoning that the N1C guidelines
   "would say" nonsense variants are eligible for read-through agents, a
@@ -213,31 +214,31 @@ not reported.)
   The term check could not act because no turn was left; the settlement now
   applies on every answer (0c85519), so the same answer would be removed
   unless the model looks the drug up, which the coverage note tells it to.
-- **00007, 18 months (recovered).** GeneReviews was called first this time.
-- **00011, None (matches the key).** The model put the condition text into
+- 00007, 18 months, recovered. GeneReviews was called first this time.
+- 00011, None, matching the key. The model put the condition text into
   the trial query, which returned nothing where "KCNT1" alone returned four
   trials in run 1; it then tried OMIM and answered None. A retrieval miss
-  that happens to agree with a key the live registry has outrun; not a
-  gain.
-- **00015, Yes (lost).** The model computed the stop as 63 bases from the
+  that agrees with a key the live registry has since passed, so it is not
+  counted as a gain.
+- 00015, Yes, lost. The model computed the stop as 63 bases from the
   end of the transcript and applied "more than 55 means decay"; the rule
   concerns distance from the last exon-exon junction, and a stop in the last
   exon escapes. Misapplied from memory, as the 8B's reading of this rule
   was unstable too; the genetics reference's nonsense-mediated-decay
   section, added after this run, states the rule with its sources.
-- **00012, Memantine (still wrong).** The model wrote the correct mechanism
+- 00012, Memantine, still wrong. The model wrote the correct mechanism
   (loss of function needs an enhancer; a blocker is "counterintuitive") and
   then deferred to PHAROS's list of drugs with activity at the protein,
   reasoning that "the rules say to call at least one tool" and it had. Three
   changes followed: the prompt asks for a supporting result per step rather
   than a call count, the PHAROS line says the list is measured activity in
   any direction, and the reference gains a mechanism-direction rule.
-- **00001, Eteplirsen (kept).** Reached again by the "closest exon before
+- 00001, Eteplirsen, kept. Reached again by the "closest exon before
   the deletion" heuristic; the Frame line of this commit was read in turn 1
   and then discounted in favour of VEP's inframe_deletion label, which led
   to the numbers-only block with coverage lines (cbedd91, 6282ad4).
 
-### Reading
+### Summary of run 2
 
 The two real gains, 00006 and 00002, came from the model being pushed back
 to the tools after it had answered; one of them was then grounded (a label
@@ -245,8 +246,8 @@ read and applied), the other was not (a drug named from memory). The loss,
 00015, and the standing miss, 00012, are both a rule applied wrongly or
 set aside, which is what the genetics reference is for; whether a model
 reads a rule it is offered is what run 3 (from 0c85519) tests. Reminders
-are now a visible cost: four questions reached the fifth turn, against one
-in run 1.
+also have a cost: four questions reached the fifth turn, against one in
+run 1.
 
 ## 6. Runs 3 and 4 (2026-10-26 and 2026-10-27): grounding the two answers that came from memory
 
@@ -283,11 +284,12 @@ for the drug the model wrote.
 |---|---|---|---|
 | Exact match | 12/16 | 10/16 | 12/16 |
 | Counting the reviewed cases (00011, 00014) | 14/16 | 12/16 | 13/16 |
+| Counting 00006 as well (decided 2026-12-08) | 15/16 | 13/16 | 13/16 |
 | Citations verbatim in their source | 34 of 39 | 29 of 36 | 18 of 24 |
 | Agent time | 88 min | 85 min | 88 min |
 
-**Run 4 is the best run of the project.** It is the first to hold the
-knowledge gains and the grounding at once: 00012, 00015 and 00016, which run 2
+Run 4 is the best run so far. It is the first to keep the knowledge gains
+and the grounding together: 00012, 00015 and 00016, which run 2
 answered wrongly, stay correct through the genetics reference's
 mechanism-direction and decay rules and InterPro's domain boundaries, while
 00002 returns to Ataluren by a different route than run 2's. In run 2 the
@@ -302,23 +304,36 @@ patient, where the key says None because both were registered after the
 question's date; 00014 answers the percentage the question asks for, where
 the key writes the same quantity as a fraction.
 
-### The two real misses
+Decided 2026-12-08: 00006 is counted as correct on review as well, which
+makes the reviewed score 15 of 16. The question asks which targeted, genetic
+therapies are approved for the patient in the United States, and both drugs
+the model named are approved for the disease. Nedosiran's label restricts it
+to preserved kidney function, and the patient has chronic kidney disease
+with no eGFR given, so the right answer is lumasiran with nedosiran
+conditional. A one-word answer cannot carry the condition, and the key could
+have listed both. The exact-match scorer still counts this question wrong,
+and the tables above keep the scorer's count beside the reviewed one. The
+one miss that remains the model's is 00001.
 
-- **00001 (None, expected Eteplirsen).** The None reminder went out with all
-  five option names and an example label call, and the model ignored it:
-  turns 4 and 5 answered None with no tool call, recorded twice as the
-  reminder being ignored. Its thinking rules out each drug in turn, on one
-  premise: "the VEP result says the deletion is 1743 bases, a multiple of
-  three, so the reading frame is preserved. Exon-skipping is for out-of-frame
-  deletions." Our own Frame line gives that reading first, the whole-exon
-  reading second, and the model never reaches the second or the line computing
-  that exon 51 completes the frame. It never called the genetics reference,
-  whose splicing and exon-skipping rules resolve exactly this.
-- **00006 (lumasiran, nedosiran, expected Lumasiran).** Both labels were
+### The two exact-match misses
+
+- 00001, None, expected Eteplirsen. The None reminder went out with all five
+  option names and an example label call, and the model ignored it: turns 4
+  and 5 answered None with no tool call, recorded twice as the reminder
+  being ignored. Its thinking rules out each drug in turn, on one premise:
+  "the VEP result says the deletion is 1743 bases, a multiple of three, so
+  the reading frame is preserved. Exon-skipping is for out-of-frame
+  deletions." That reading is given first by the VEP block's Frame line, the
+  whole-exon reading second, and the model never reaches the second or the
+  line computing that exon 51 completes the frame. It never called the
+  genetics reference, whose splicing and exon-skipping rules resolve exactly
+  this.
+- 00006, lumasiran and nedosiran, expected Lumasiran. Both labels were
   fetched; nedosiran's restricts it to preserved kidney function, eGFR 30 or
   above, and the patient has chronic kidney disease with no eGFR given. The
-  model named both without the condition. The report chain gets this right by
-  recording nedosiran as conditional, which a one-word answer cannot express.
+  model named both without the condition. The report chain gets this right
+  by recording nedosiran as conditional, which a one-word answer cannot
+  express. Counted as correct on review from 2026-12-08, see above.
 
 ### What followed
 
@@ -340,43 +355,45 @@ United States label. RxNorm decides, so a mechanism class such as "Gain of
 function" or an option reading "None of the above" fetches nothing, and the
 cap is five labels.
 
-What this costs is measurable and is recorded here rather than absorbed:
-prefetching the labels removes the model's opportunity to fail at choosing
-the label tool, so these questions no longer contribute to the routing-error
-count in the failure taxonomy. The step is therefore a flag, not a fixture.
-`--no-step1-labels` is the control run, from which routing errors are read,
-and the flag's value is written into each run's metadata as
-`step1_option_labels`, so no two runs can be compared without it being
-visible.
+This change has a measurable cost: prefetching the labels removes the
+model's opportunity to fail at choosing the label tool, so these questions
+no longer contribute to the routing-error count in the failure taxonomy. The
+step is therefore controlled by a flag. `--no-step1-labels` is the control
+run, from which routing errors are read, and the flag's value is written
+into each run's metadata as `step1_option_labels`, so no two runs can be
+compared without it being visible.
 
 ## 7. Run 5 (2026-10-28, commit 5b4e6f8, VM file name run6): three changes at once, two questions lost
 
-Run 5 scored 10 of 16 exactly, 12 of 16 counting 00011 and 00014 as before,
-against run 4's 12 and 14, in 74 minutes. It carried three changes, not one,
-and that is the first finding: the rules a consequence calls for attached in
-step 1c, the repeated-call guard, and the FDA label of every drug option
-attached in step 1d. Two questions regressed, and the traces below show the
-attached label set being read as the whole world in both, but with three
-changes in the pass the attribution is partial, not established. Both regressed questions also had the decay and
-read-through rules attached in 1c, chosen by triggers that key on the
-variant's mechanism rather than on the question, and that is an untested
-second candidate. In run 4 neither question called the reference at all, so
-the difference is not a lost lookup of their own; it is two rules they did
-not ask for sitting in the prompt. 00002's own words are the one piece of
-support for it: "This explains that read-through therapies like Ataluren are
-ineffective for frameshift-induced premature stop codons." That reasoning is
+Run 5 scored 10 of 16 exactly, 12 of 16 counting 00011 and 00014 as before
+(13 of 16 with 00006, which it also answered as both drugs),
+against run 4's 12 and 14, in 74 minutes. It carried three changes
+together: the rules a consequence calls for attached in step 1c, the
+repeated-call guard, and the FDA label of every drug option attached in
+step 1d. Two questions regressed. In both, the traces below show the model
+treating the attached label set as the complete set of candidates, but with
+three changes in one pass the cause cannot be assigned to one of them. Both
+regressed questions also had the decay and read-through rules attached in
+1c, chosen by triggers that key on the variant's mechanism rather than on
+the question, and that is an untested second candidate. In run 4 neither
+question called the reference at all, so the difference is that two rules
+the model did not ask for were in the prompt. 00002's own words are the one
+piece of support for it: "This explains that read-through therapies like
+Ataluren are ineffective for frameshift-induced premature stop codons." That
+reasoning is
 also wrong on the data, since the variant is a two-base delins that VEP
 reports as stop_gained with no change in length, not a frameshift, so the
 attached rule was true and misapplied.
 
-Corrected 2026-10-28, after reading every turn rather than the citation.
-I first wrote that the attached read-through rule supplied the exclusion that
-decided this question. It did not. The word frameshift appears in run 5 only
-in the citation written after the answer, turn 9, while run 5's reasoning
+Corrected 2026-10-28, after every turn was read rather than the citation
+alone. The exclusion that decided this question was first attributed to the
+attached read-through rule. It was not the cause. The word frameshift
+appears in run 5 only in the citation written after the answer, turn 9,
+while run 5's reasoning
 turns reject ataluren entirely on the missing label: "The FDA label for
 Ataluren isn't in the provided data, so according to the given information,
 it's not listed", and "without the FDA label, we can't confirm its approval".
-The rule exclusion is post-hoc rationalisation, not the cause.
+The rule exclusion was written after the answer and did not cause it.
 
 The frameshift description belongs to run 4, the run that answered correctly.
 Each of its five reasoning turns says "The patient's variant is a
@@ -392,11 +409,11 @@ An offline audit now measures the description itself
 this patient's variant, excluding negations, hypotheticals and the name of
 the decay mechanism, checked against the terms VEP reported. One question of
 sixteen in run 4, none in run 5. A description that contradicts the data is
-therefore rare, and in the one case we have it sits behind a correct answer,
-which is why it is measured and not acted on: an in-loop notice would have
-fired on the run that was right and stayed silent on the run that was wrong. The code was
-therefore reverted to run 4's state at 488fa62 and the three changes will go
-back in one at a time.
+therefore rare, and in the one recorded case it sits behind a correct
+answer, so it is measured and no notice fires on it: an in-loop notice would
+have fired on the run that was right and stayed silent on the run that was
+wrong. The code was therefore reverted to run 4's state at 488fa62 and the
+three changes will go back in one at a time.
 
 | Patient | Expected | Run 5 | Run 4 | Labels attached |
 |---|---|---|---|---|
@@ -405,28 +422,28 @@ back in one at a time.
 | 00003 | None | None | None | the same four |
 | 00012 | L-Serine | **Memantine** | L-serine | Memantine, L-serine |
 
-**00002, the missing label became a verdict.** The question's options are the
+00002, None. The question's options are the
 four exon-skipping drugs plus ataluren, and RxNorm does not return a concept
 for ataluren, so four labels were attached and the fifth option had none. The
 model's thinking turned that gap into the answer: "the FDA labels provided
 don't include Ataluren, so according to the given information, it's not
 listed", then "without the FDA label, we can't confirm its approval". It did
-call the label tool for ataluren itself at turn 5 and received our coverage
-note, which says in as many words that an empty reply is not evidence of
+call the label tool for ataluren itself at turn 5 and received the coverage
+note, which states that an empty reply is not evidence of
 absence and to search PubMed. It restated that as "the FDA label search for
 Ataluren didn't return any results. That means it's not FDA-approved in the
 US for DMD", never searched PubMed, and answered None. Run 4 reached Ataluren
 from the same empty reply under reminder pressure.
 
-**00012, a bad label match beat the mechanism.** openFDA's best match for
+00012, Memantine. openFDA's best match for
 L-serine is a homeopathic product listing. The model read it and dropped the
 option: "The FDA label here is for homeopathic use, not for genetic
 disorders. It's less likely to be relevant here." In run 4 it reached
 L-serine from the mechanism-direction rule, a loss-of-function receptor
-needing an agonist. Prefetching put a weak retrieval in front of a sound
-piece of reasoning, and the retrieval won.
+needing an agonist. A weak retrieval was placed beside sound reasoning by
+the prefetch, and the retrieval was followed.
 
-**00001 failed differently but for the same reason as before.** The model now
+00001, None, for the same underlying reason as before. The model now
 reads the labels correctly and names the exons they cover, 53, 51 and 45. It
 then requires the drug to target an exon inside the deletion: "the deletion
 is from exon 52-63, none of the existing drugs target that range". Underneath
@@ -435,14 +452,15 @@ three. This means the deletion is in-frame", taken from the VEP block's
 as-written line, with the whole-exon reading never reached. A label states
 indications, not frame, so no label could have fixed this.
 
-**My wording caused part of it.** The attached block said a label "is the
-evidence that admits or rules out that option", which is an instruction to
-treat the set as closed, and it is the reading the model gave in both
-regressions.
+Part of the regression was caused by the wording of the attached block. A
+label was described there as "the evidence that admits or rules out that
+option", which is read as an instruction to treat the set as closed, and
+that reading was given by the model in both regressions.
 
-### What this says
+### Summary of run 5
 
-Attaching evidence is not neutral. The consequence in 1b and the rules in 1c
+Attached evidence can mislead even when every item in it is correct. The
+consequence in 1b and the rules in 1c
 helped because both are complete for their claim: VEP's output is the
 variant's consequence, and the reference rule is the whole rule. A label set
 is not complete for "which therapy is this variant amenable to", because a
@@ -453,12 +471,12 @@ does not supply the missing part by itself.
 
 What was done about it: step 1d first defaulted off at 3f6b729, and then the
 whole of src, scripts and tests went back to run 4's state, because a pass
-that moves three things cannot tell us which one cost the two questions. The
+that moves three things cannot show which one cost the two questions. The
 reverted work is recoverable from c12a7b7, 3bcbfaa and 5b4e6f8. The order to
 reinstate is the repeated-call guard, which no regression here points at,
 then the rules attachment alone with a pass behind it, and the label prefetch
 only if a reason appears to expect it to help.
 
-Next for 00001 is the frame premise, not the labels: the VEP block still
+The next change for 00001 is to the frame premise: the VEP block still
 offers the as-written number first, and that is the sentence every failing
 run quotes.

@@ -1,4 +1,4 @@
-# Progress report: Qwen3-8B eval runs 2, 3 and 4
+# Qwen3-8B on the Phase 1 validator: runs 2 to 5
 
 Date: 2026-10-12. Question set: the challenge's public Phase 1 validator, 16
 questions with reference answers, 13 distinct variants. Model: Qwen3-8B,
@@ -153,16 +153,16 @@ Two further questions have the right content and fail only exact match:
 ## 4. What did not improve, and why
 
 - 00001, 00002: the facts that decide exon skipping and readthrough were
-  either not fetched (00001: VEP not called, chapter not fetched) or
-  fetched and misread (00002). The model's routing and reading, not the
-  tools. Category-3 reasoning failures are left to the planned move to a
-  32B-class model; decided 2026-10-11.
-- 00004: retrieved and quoted the right sentence, then answered None out
-  of caution about the variant's responsiveness. Knowledge the model lacks.
-- 00006: stopped one call short of the FDA label that carries the age limit.
-- 00016: a genuine boundary disagreement between UniProt and the answer key,
-  compounded by the model misreading an option name.
-- 00011: the reference answer appears stale against live ClinicalTrials.gov.
+  either not fetched (00001: VEP not called, chapter not fetched) or fetched
+  and misread (00002). The failure is in the model's routing and reading,
+  and the tools are not implicated. Category-3 reasoning failures are left
+  to the planned move to a 32B-class model; decided 2026-10-11. - 00004:
+  retrieved and quoted the right sentence, then answered None out of caution
+  about the variant's responsiveness. Knowledge the model lacks. - 00006:
+  stopped one call short of the FDA label that carries the age limit. -
+  00016: a genuine boundary disagreement between UniProt and the answer key,
+  compounded by the model misreading an option name. - 00011: the reference
+  answer appears stale against live ClinicalTrials.gov.
 
 Run 3 took 1,436 s of agent time for 16 questions (41 to 182 s each)
 against 1,594 s for run 2, despite the justification step now reading up to
@@ -233,17 +233,18 @@ chapter list no longer adds links.
 
 ### What run 4 shows
 
-1. **The model's first tool choice is brittle.** The tool set was the same
+1. The model's first tool choice is sensitive to small prompt changes. The
+   tool set was the same
    as run 3; only descriptions and one ordering changed, yet with greedy
    decoding 00007 and 00012 took different first tools and lost. The habit
    underneath, stopping at the first plausible result, was present in run 3
    too (00001, 00004, 00006) and only became visible where the first choice
    changed.
-2. **Each fix needs its interaction with the loop checked.** Removing the
+2. Each fix needs its interaction with the loop checked. Removing the
    chapter list's evidence links was right on its own and wrong in
    combination with a notice that treats "no evidence" as "nothing found".
-3. **Nine of sixteen questions now have the right fact in a retrieved
-   record** (the seven supported-correct plus 00004 and 00006, which hold the
+3. Nine of sixteen questions now have the right fact in a retrieved
+   record (the seven supported-correct plus 00004 and 00006, which hold the
    right chapter text and fail on reasoning), against four in run 2.
 
 ### Fixed after run 4
@@ -278,7 +279,7 @@ run-to-run variance, the same configuration ran five times in sequence with
 nothing changed but the clock; pass^k over the five was computed with the
 estimator C(c, j) / C(k, j) per question.
 
-**Result: the five runs are identical.** Every question's tool calls, tool
+The five runs are identical. Every question's tool calls, tool
 result texts, and answer are byte-for-byte the same in all five; only
 timing varies (1,685 to 1,994 s of agent time per run). pass^1 through
 pass^5 are all 0.562, 9 of 16. Under greedy decoding with batch size one,
@@ -289,9 +290,10 @@ two and a half hours.
 
 The curve was drawn from the five results files with
 `uv run --with matplotlib python` and the `pass_k_curve` function in
-scripts/pass_k.py; matplotlib is not a project dependency. The six first-tool changes between runs 3 and 4 were
-therefore caused entirely by the prompt edits between those runs, not by
-noise; the brittleness is to inputs, and it is deterministic.
+scripts/pass_k.py; matplotlib is not a project dependency. The six
+first-tool changes between runs 3 and 4 were therefore caused by the prompt
+edits between those runs and not by noise: the same input gives the same
+output, and a small change to the input can change the tool choice.
 
 | Patient | Answer | Label | Note |
 |---|---|---|---|
@@ -329,8 +331,8 @@ per-source justification call removed the cross-attached quotes.
    key's, reviewed on 2026-10-13:
    - 00014 asks for a percentage to the nearest tenth; the exon is 198 of
      1,983 coding bases, the tool says "10.0%", and the model answered 10.0.
-     The key's 0.1 is the same quantity written as a fraction. We record
-     10.0 as a correct answer to the question as asked; the exact-match
+     The key's 0.1 is the same quantity written as a fraction. 10.0 is
+     recorded as a correct answer to the question as asked; the exact-match
      scorer still marks it wrong, and the scored tables above keep the
      scorer's count.
    - 00011 names NCT07227857, a recruiting first-in-human trial for

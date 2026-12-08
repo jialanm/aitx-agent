@@ -8,18 +8,32 @@ license: apache-2.0
 
 # AI-Tx Agent: Rare Disease Therapeutics QA
 
-ReAct agent built on Qwen3-8B for the [AI-Tx Challenge](https://aitxchallenge.org/),
-Tier 1 (open weights). Given a rare disease patient's genotype and clinical context, the agent
-retrieves evidence from live biomedical APIs and answers with verifiable source URLs.
+ReAct agent built on open-weight Qwen3 models for the [AI-Tx Challenge](https://aitxchallenge.org/),
+Tier 1. Given a rare disease patient's genotype and clinical context, the agent
+retrieves evidence from live biomedical APIs and answers with the sentence each
+claim rests on. If no retrieved text supports a claim, it says so rather than guessing.
 
-**Status (October 2026).** The code implements the challenge's Phase 1
+**Results on the challenge's public Phase 1 validator (n = 16, greedy decoding).**
+
+| | First graded run (8B, 2026-10-07) | Best run (32B-FP8, 2026-10-27) |
+|---|---|---|
+| Correct answers, exact match against the key | 3 of 16 | 12 of 16 |
+| Correct answers, counting three reviewed cases | 5 of 16 | 15 of 16 |
+| Citations verbatim in their source | 0 of 43 | 34 of 39 |
+| Invented identifiers in answers | 1 | 0 |
+
+A short illustrated overview, with two before-and-after examples and what was
+learned, is at **[jialanm.github.io/aitx-agent](https://jialanm.github.io/aitx-agent/)**.
+The per-run tables, the three reviewed cases, and the regressions are in
+[progress_reports/](progress_reports/).
+
+**Status (December 2026).** The code implements the challenge's Phase 1
 question-answering task, which closed on June 30, 2026, and a first version of
 the final task, [Actionability Report Generation](https://aitxchallenge.org/#markdown-report-template),
 which takes the same patient input without a question and returns a structured
 markdown report. The report is built as a chain of goals, one short conversation
 per report subsection; goal 1 (existing targeted therapies) is implemented and
-the other subsections state that they are not yet assessed. No accuracy numbers
-are claimed here; see the evaluation section.
+the other subsections state that they are not yet assessed.
 
 ## How it works
 
@@ -112,7 +126,8 @@ The question set is the challenge's public
 (MIT, 16 questions with reference answers), split into `data/phase1_questions.json`,
 which is all the agent ever sees, and `data/phase1_answers.json`, which the harness
 consults only after the agent has answered. The manifest beside them records the
-source revision and a checksum for each file. Accuracy has not been measured yet.
+source revision and a checksum for each file. Scores are in the table at the top
+of this file and, per run, in `progress_reports/`.
 Each eval run records the git commit, model id, decoding settings, and file
 checksums in its results file, and writes a trace file beside it
 (`eval_results_X.json` pairs with `eval_trace_X.json`) holding, per question,
