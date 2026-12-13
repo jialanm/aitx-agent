@@ -6,7 +6,7 @@ no examples, greedy, thinking off, the first words read as the label. Writes
 predictions and metrics beside the adapter.
 
 Usage, on a GPU machine:
-    uv run --group hw12 python hw12/score_adapter.py --split test \
+    uv run --group hw12 python trial_eligibility_evaluator/score_adapter.py --split test \
         --adapter data/hw12/lora_qwen3_4b/adapter
 """
 

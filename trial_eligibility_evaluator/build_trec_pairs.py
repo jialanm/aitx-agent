@@ -15,7 +15,7 @@ Labels: 0 not relevant, 1 excluded (meets inclusion but an exclusion
 applies), 2 eligible.
 
 Usage:
-    uv run --group hw12 python hw12/build_trec_pairs.py [--out data/hw12]
+    uv run --group hw12 python trial_eligibility_evaluator/build_trec_pairs.py [--out data/hw12]
 """
 
 from __future__ import annotations

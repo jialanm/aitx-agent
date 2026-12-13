@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "hw12"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "trial_eligibility_evaluator"))
 from build_trec_pairs import sample_split, trial_text  # noqa: E402
 
 

@@ -10,7 +10,7 @@ loss. After training, the adapter is scored on dev with the same metrics as
 the prompted arm (accuracy, macro-F1, false-eligible rate).
 
 Usage, on a GPU machine:
-    uv run --group hw12 python hw12/finetune_lora.py --model Qwen/Qwen3-4B \
+    uv run --group hw12 python trial_eligibility_evaluator/finetune_lora.py --model Qwen/Qwen3-4B \
         --epochs 3 --out data/hw12/lora_qwen3_4b
 """
 

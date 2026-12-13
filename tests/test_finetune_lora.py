@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "hw12"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "trial_eligibility_evaluator"))
 from finetune_lora import IGNORE, build_example  # noqa: E402
 
 

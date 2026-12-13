@@ -8,7 +8,7 @@ is the safety-relevant error for a trial judge. Every run writes its
 predictions and metrics with the model, precision, decoding and commit.
 
 Usage, on the GPU machine:
-    uv run --group hw12 python hw12/prompt_search.py --split dev \
+    uv run --group hw12 python trial_eligibility_evaluator/prompt_search.py --split dev \
         --model Qwen/Qwen3-32B-FP8 --precision fp8 \
         --formats full criteria split --verbalizers words digits --shots 0 3
 """

@@ -1,0 +1,571 @@
+% ACL two-column format. Needs acl.sty from the ACL template
+% (https://github.com/acl-org/acl-style-files, or "ACL" in Overleaf's gallery);
+% put acl.sty next to this file.
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\lstset{basicstyle=\ttfamily\footnotesize, breaklines=true, frame=single, columns=fullflexible, keepspaces=true, breakindent=0pt, postbreak=\mbox{}}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\renewcommand{\thesubsection}{\thesection.\Alph{subsection}}
+
+\title{11-967 Final Project Report}
+\author{Jialan Ma}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Picking a Task and Dataset}
+
+\subsection{Task Description \& Motivation}
+
+The task: given a patient's case description and a clinical trial's record,
+decide whether the patient is \emph{eligible} for the trial, \emph{excluded}
+from it, or whether the trial is \emph{not relevant} to the patient at all.
+This is the matching problem that the TREC Clinical Trials track posed in
+2021 and 2022 \citep{roberts2021,roberts2022}.
+
+I chose it because the evaluator is helpful to another system that I developed. For the AI-Tx
+Challenge I built an agent that searches for actionable therapeutics for a rare-disease patient given their genotype and phenotype, including clinical trials the patient could join. The agent retrieves candidate trials from
+ClinicalTrials.gov. The next step is to verify that the trials exist, are recruiting, and that the patient meets the trial eligibility criteria. It would be helpful to develop a tool to read each trial's criteria against
+the patient's clinical notes and make a judgment: yes, no, or wrong trial. The judgment becomes a classification task that can be performed by a large language model.
+
+To do well, a model has to read two long texts, map the patient's notes and trial criteria onto each other (a note says ``h/o BPH'', but a criterion says ``benign prostate enlargement'' for the same thing), apply numeric bounds such as age and
+laboratory values, and reason about negation and absence: an exclusion
+criterion applies only if the note shows the patient has that condition. It
+also has to tell ``this trial is for a different disease'' apart from ``this
+trial is for the patient's disease but a rule shuts them out''.
+
+\subsection{Data Description}
+
+Source: the TREC Clinical Trials 2021 and 2022 judgements, as published on the
+Hugging Face Hub as \texttt{tirandazdylan/trec-ct-matching}. It has three
+tables: 125 patient cases (75 from 2021, 50 from 2022), 48{,}703 trial records
+from a ClinicalTrials.gov snapshot of 2021-04-27, and 71{,}213 physician
+judgements, each a (case, trial) pair labelled "0" (\textit{not relevant}, (52{,}649), "1" (\textit{excluded}, 9{,}055) or "2" (\textit{eligible}, 9{,}509). The cases are short physician-written
+descriptions of a hypothetical patient.
+
+Within each set, I sampled pairs with a fixed seed and balanced them across the three labels, with a limit on how many pairs one case may contribute per label so that no single patient dominates
+(Table~\ref{tab:splits}).
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Split & Patients & Pairs & Pairs Per label \\
+\midrule
+Train & 82 & 900 & 300 \\
+Dev & 13 & 180 & 60  \\
+Test & 30 & 300 & 100 \\
+\bottomrule
+\end{tabular}
+\caption{Pairs sampled per split. Patients are disjoint across splits. Labels are balanced within each.}
+\label{tab:splits}
+\end{table}
+
+One example pair, shortened (case 2021-18, trial NCT00918528, label
+\emph{excluded}):
+
+\begin{lstlisting}
+Patient: This is a 78 year-old male with h/o BPH s/p multiple urological
+procedures, including s/p Suprapubic prostatectomy. He was noted to have low
+urine output and bladder scan showed 360cc residual. [...] Urology was
+consulted, performed a flexible cystoscopy in the ICU and found severe 2cm
+bulbar urethral stricture. [...]
+
+Trial: Title: Effect of Mitomycin C on Urethral Stricture Recurrence After
+Internal Urethrotomy
+Conditions: Urethral Stricture
+Interventions: Procedure: Internal urethrotomy, Drug: Mitomycin C
+Sex: Male | Minimum age: 18 Years | Maximum age: 85 Years
+Eligibility criteria:
+  Inclusion: Male urethral stricture suitable for internal urethrotomy;
+             Stricture length less than 10 mm
+  Exclusion: Stricture length over 10 mm; Benign prostate enlargement
+\end{lstlisting}
+
+The trial is for the patient's condition, but his stricture is 2 cm and he has BPH, so two exclusion rules apply. A median trial text is about 1{,}200
+characters and a median case about 700. The longest trial text in train is
+16{,}000 characters.
+
+\subsection{Ethical Considerations}
+The cases are synthetic, written by physicians for the track, so the dataset holds no real patient information.
+
+The trials are a ClinicalTrials.gov snapshot, so the set reflects what was
+registered in the United States in 2021: English-language records, and the
+diseases and populations that trials were being run for at that time. An evaluator
+trained on it will be most reliable on those diseases and less reliable on diseases that are missing from the registries.
+
+Deploying the evaluator in clinical settings could entail significant risks. A false
+\emph{eligible} sends a patient and a clinician toward a trial that is not helpful, which wastes time and efforts. A false \emph{excluded}
+fails to identify a trial that could have helped. I track the first error separately
+(Section~1.E) because in my use case, the evaluator filters trials before a clinician
+sees them, and a missed trial can still be found by hand while a wrong
+referral undermines model reliability.
+
+\subsection{Formulation of Training Data}
+
+I formulate the task as constrained generation with a chat model. The model
+sees a system message that defines the three labels and asks for exactly one
+of them, and it answers with one of the labels. The same prompt is used for the prompted
+model, for fine-tuning and for test scoring, so that the comparison in Problem 4
+measures tuning alone.
+
+For fine-tuning, the target is the label followed by the end-of-turn
+token. Loss is computed on the answer tokens only. The prompt tokens are
+masked. Sequences are capped at 3{,}072 tokens. When a prompt is longer, it is
+cut from the front so the criteria and the question are not dropped.
+
+One training example, with
+the chat template's control tokens shown:
+
+\begin{lstlisting}
+<|im_start|>system
+You judge whether a patient qualifies for a clinical trial from the patient's
+note and the trial's criteria. Definitions: 'eligible' means the patient
+meets the inclusion criteria and no exclusion criterion applies; 'excluded'
+means the patient would be a candidate for this trial's condition but at
+least one exclusion criterion applies or an inclusion criterion is not met;
+'not relevant' means the trial is for a different condition or population.
+Answer with exactly one of: not relevant, excluded, or eligible. Output only
+the answer.<|im_end|>
+<|im_start|>user
+Patient:
+This is a 78 year-old male with h/o BPH [...]
+
+Trial:
+Title: Effect of Mitomycin C on Urethral Stricture Recurrence [...]
+Eligibility criteria: [...]
+
+Answer:<|im_end|>
+<|im_start|>assistant
+excluded<|im_end|>
+\end{lstlisting}
+
+Preprocessing includes assembling the trial text from the record's
+fields (title, conditions, interventions, sex and age bounds, the criteria
+block verbatim) and sampling the pairs. No text was rewritten.
+
+\subsection{Method for Evaluation}
+
+The model generates at most 12 new tokens with greedy decoding and the thinking mode is turned off. The first words of the output are matched against the three label
+strings. An output that matches none is counted as wrong and reported
+separately as \emph{unparsed}. Evaluation etrics:
+
+\begin{itemize}
+  \item \textbf{Accuracy} over the three labels.
+  \item \textbf{Macro-F1}, the mean of the three per-class F1 scores, so that strong performance in one class does not hide weak performance in harder classes.
+  \item \textbf{False-eligible rate}: among pairs whose true label is
+    \emph{not relevant} or \emph{excluded}, the fraction the model called
+    \emph{eligible}. This is the error that sends a patient to a trial that is not applicable to the patient.
+\end{itemize}
+
+
+\section{In-Context Learning}
+
+\subsection{Final Prompt}
+
+Model: Qwen3-32B in the publisher's FP8 checkpoint, greedy, thinking mode off. The
+system message is the one shown in Section~1.D. The user message includes
+``Patient:'', the full case text, ``Trial:'', the full trial record as
+assembled above, then ``Answer:''. The verbalizer is the labels (\emph{not relevant}, \emph{excluded}, \emph{eligible}). Zero-shot learning.
+
+\subsection{Strategy for Prompt Development}
+
+The prompt has three parts that can be changed: how much of the trial record the model reads, how the answer is written (words, digits or letters), and how many solved examples are in the prompt. I changed one part at a time and scored each option on the 180 dev pairs. First I compared the three ways of showing the trial and kept the best. Then, with that fixed, I compared the three answer formats and kept the best. Then, with both fixed, I compared 0, 3 and 6 examples. Seven
+configurations in total, ranked by macro-F1 with the false-eligible rate as the tiebreak (Table~\ref{tab:search}). Runs were deterministic with a fixed seed.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llrrrrl}
+\toprule
+Trial text & Verbalizer & Shots & Acc & Macro-F1 & False-elig. & F1 per class (0 / 1 / 2) \\
+\midrule
+full record & words & 0 & \textbf{0.728} & \textbf{0.726} & 0.108 & 0.80 / 0.60 / 0.78 \\
+criteria only & words & 0 & 0.706 & 0.706 & 0.108 & 0.77 / 0.57 / 0.78 \\
+full record & letters & 0 & 0.711 & 0.702 & 0.100 & 0.82 / 0.55 / 0.74 \\
+full record & digits & 0 & 0.711 & 0.700 & 0.100 & 0.82 / 0.52 / 0.76 \\
+split criteria & words & 0 & 0.689 & 0.690 & 0.100 & 0.79 / 0.55 / 0.73 \\
+full record & words & 3 & 0.694 & 0.686 & 0.092 & 0.79 / 0.55 / 0.72 \\
+full record & words & 6 & 0.667 & 0.657 & 0.092 & 0.77 / 0.50 / 0.71 \\
+\bottomrule
+\end{tabular}
+\caption{Prompt search on the 180 dev pairs, Qwen3-32B-FP8, greedy. Classes: 0 not relevant, 1 excluded, 2 eligible.}
+\label{tab:search}
+\end{table*}
+
+Three results went against what I expected.
+
+\textbf{Showing the whole trial record worked best.} Showing only the
+criteria lowered accuracy by two points. Rewriting the criteria as a numbered
+checklist of inclusion and exclusion rules lowered it by four. I had expected
+the checklist to help, because the model could tick off one rule at a time.
+Instead, the parts of the record outside the criteria (the conditions, the
+interventions and the sex and age line) helped the model decide whether the
+trial was relevant at all.
+
+\textbf{Adding solved examples reduced performance.} With three examples,
+accuracy fell by three points. With six, it fell by six points (11 of the 180 pairs).
+Reading the predictions, the examples made the model more cautious: nine
+pairs whose true label was \emph{excluded} moved to \emph{not relevant}, and
+eight pairs whose true label was \emph{eligible} moved to \emph{excluded}.
+That is why the false-eligible rate went down slightly, from 10.8 to 9.2
+percent, but the overall loss was larger. Each example also adds a whole
+trial record to the prompt, so six examples made every pair four times
+slower.
+
+\textbf{Label words beat letters and digits.} The difference is two to three
+points and comes almost entirely from the \emph{excluded} class. A word that
+names the concept did better than a symbol standing for it.
+
+In every configuration, \emph{excluded} was the hardest class, with F1
+between 0.50 and 0.60. It was confused in both directions. With the chosen
+prompt, out of 60 dev pairs whose true label was \emph{excluded}, the model
+called 14 \emph{not relevant} and 11 \emph{eligible}. It also called 13
+truly eligible pairs \emph{excluded}.
+
+\subsection{Model Selection}
+
+I used Qwen3-32B for two reasons. It is the model that the AI-Tx agent
+already runs, so a prompt that works here can be used there directly. And its
+FP8 version fits on one 48 GB GPU, the largest I had.
+
+To see how far the result depends on that one model, I ran the same prompt
+on two more models on the dev set (Table~\ref{tab:models}): Qwen3-8B, the
+same family at a smaller size, and Llama-3.1-8B-Instruct, which is the same
+size as Qwen3-8B but comes from a different lab, was trained on different
+data, and uses a different chat format.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+Model & Acc & Macro-F1 & False-elig. \\
+\midrule
+Qwen3-32B-FP8 & 0.728 & 0.726 & 0.108 \\
+Qwen3-8B & 0.528 & 0.526 & 0.117 \\
+Llama-3.1-8B-Instruct & 0.494 & 0.412 & 0.133 \\
+\bottomrule
+\end{tabular}
+\caption{The chosen prompt on the 180 dev pairs with three models. All runs are greedy and zero-shot.}
+\label{tab:models}
+\end{table}
+
+The prompt's form is not tied to one model. It is plain text, with three
+label definitions and the full trial record, and the tokenizer adds each
+model's chat tags. But the result is tied to model size and family. Qwen3-8B
+scored 0.528 accuracy and called 42 of the 60 not-relevant trials
+\emph{excluded}. Llama-3.1-8B scored 0.494 and never answered
+\emph{not relevant} at all: all 60 such trials were called \emph{excluded},
+so its F1 on that label is zero. Both small models read every trial as being
+for the patient's disease and then judged the rules. Only the 32B kept the
+three labels apart. So the prompt works as written on a large enough model,
+and the two smaller models would each need their own prompt work, in
+particular a stronger definition of \emph{not relevant}.
+
+The two small models make the same mistake as the fine-tuned 4B in
+Section~4: they call unrelated trials \emph{excluded}. This supports the
+claim that the error comes from model size, not from training.
+
+\section{Finetuning an LLM for the Task}
+
+\subsection{Method for Finetuning}
+
+I fine-tuned Qwen3-4B with QLoRA \citep{dettmers2023,hu2021}. LoRA trains a
+small set of added weights instead of the whole model. QLoRA keeps the base
+model in 4-bit precision so that training fits in GPU memory. The settings
+were a 4-bit NF4 base with double quantization, LoRA rank 16 and alpha 16 on
+every attention and MLP projection with dropout 0.05, paged 8-bit AdamW, a
+learning rate of $10^{-5}$ with a cosine schedule and 3 percent warm-up, batch
+size 1 with 8-step gradient accumulation, bfloat16 compute, gradient
+checkpointing, and sequences capped at 3{,}072 tokens. Training ran on the 900 training pairs for
+up to 3 epochs. Every 50 steps the loss on the dev set was measured, the
+checkpoint with the lowest dev loss was kept, and training would have stopped
+early if the dev loss had not improved for three measurements in a row. It did
+not stop early: 339 steps, 30 minutes on one L40S GPU, best dev loss 0.369,
+final 0.376.
+
+How I chose these settings. The recipe comes from Aljohani et al.
+\citep{aljohani2026}, who used it to fine-tune a 7B model for another
+clinical classification task, emergency triage, with a published result, so
+I started from a setup known to work on clinical text. I kept their learning rate even though LoRA
+runs often use $10^{-4}$, and I did not try other values. I return to this
+in Section~3.B. The model size was set by where the evaluator will run: it
+has to score every candidate trial inside a pipeline whose main model already
+fills the GPU, so it has to be small, and 4B is the largest Qwen3 that trains
+in 4-bit on the same card beside that model. The number of epochs was left to
+early stopping. The dev loss was still falling slowly at the end of epoch 3,
+so a fourth epoch might have helped. Rank 16 came from the recipe and was not
+tuned.
+
+Dev results for the fine-tuned model, scored exactly as the prompted model
+was: accuracy 0.633, macro-F1 0.625, false-eligible rate 0.175, F1 per class
+0.75 / 0.43 / 0.70, one unparsed output. The hard class is the same as for
+the prompted model, but worse: out of 60 dev pairs whose true label was
+\emph{excluded}, 17 were called \emph{not relevant}, 23 \emph{excluded} and
+20 \emph{eligible}. Scoring took 52 seconds for 180 pairs, against 117
+seconds for the prompted 32B.
+
+\subsection{Scaling}
+
+With far more compute, four things would change.
+
+First, the training set. The 900 pairs are a sample of 71{,}000 judgements,
+chosen so that one training run fits an evening. I would train on all of
+them, and handle the class imbalance by weighting the loss rather than by
+throwing away 98 percent of the data.
+
+Second, a proper search over settings: learning rate from $10^{-5}$ to
+$2\times10^{-4}$, rank from 8 to 64, and the number of epochs, each with
+three random seeds. A single run at a borrowed learning rate cannot tell a
+bad recipe from a bad model.
+
+Third, the base model. I would fine-tune the full 8B or 32B model in
+bfloat16 instead of 4-bit adapters on the 4B. Then the fine-tuned model and
+the prompted model would be the same size, and the comparison would measure
+tuning alone.
+
+Fourth, a longer context. The 3{,}072-token cap cut five prompts, and some
+trial records are ten times longer than the median.
+
+\section{Results}
+
+\subsection{Results}
+
+Table~\ref{tab:results} gives both models on the dev set and the test set.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llrrrl}
+\toprule
+Model & Set & Acc & Macro-F1 & False-elig. & F1 per class (0 / 1 / 2) \\
+\midrule
+Prompted, Qwen3-32B-FP8 & dev & 0.728 & 0.726 & 0.108 & 0.80 / 0.60 / 0.78 \\
+Prompted, Qwen3-32B-FP8 & test & 0.663 & 0.666 & 0.130 & 0.77 / 0.58 / 0.65 \\
+Fine-tuned, Qwen3-4B QLoRA & dev & 0.633 & 0.625 & 0.175 & 0.75 / 0.43 / 0.70 \\
+Fine-tuned, Qwen3-4B QLoRA & test & 0.613 & 0.621 & 0.135 & 0.62 / 0.55 / 0.69 \\
+\bottomrule
+\end{tabular}
+\caption{Both models on the dev set (180 pairs) and the test set (300 pairs). The dev numbers are the ones the prompt and the checkpoint were chosen on.}
+\label{tab:results}
+\end{table*}
+
+Both models scored lower on test than on dev: the prompted model by six
+points of accuracy, the fine-tuned model by two. The prompted model's drop is
+the price of choosing among seven prompts on 180 pairs from 13 patients. The
+winning prompt fit those patients a little. Its false-eligible rate also
+rose, from 0.108 to 0.130. The fine-tuned model dropped less, which fits the
+fact that its checkpoint was chosen by dev loss alone and not by a search
+over dev predictions. Neither drop is large enough to suggest that the dev
+set was memorised. The training set was never scored, so overfitting to it
+can only be seen in the loss curve, which flattened in epoch 3 but did not
+turn upward. Two test outputs of the fine-tuned model could not be read as a
+label and are counted as wrong.
+
+\subsection{Comparing Approaches}
+
+On the test set the prompted 32B beats the fine-tuned 4B by five points of
+accuracy and four of macro-F1, down from ten points on dev. On the error that
+matters most the two are level: false-eligible rates of 0.130 and 0.135.
+
+The fine-tuned model's weakness is elsewhere. It called 48 of the 100
+not-relevant test trials \emph{excluded}, which pulls its F1 on that class
+down to 0.62 against the prompted model's 0.77. On the \emph{excluded} class
+itself the two are close, 0.55 and 0.58.
+
+The two models differ in two things at once, size and tuning, so the result
+does not show that tuning fails. It shows that 900 examples of QLoRA on a 4B
+model did not make up for being eight times smaller. What the fine-tuned
+model gained is speed and memory: 0.3 seconds per pair against 0.8 on the
+test set, and under 6 GB of GPU memory.
+
+Where I would use each. In the actionability report, the evaluator reads a
+handful of candidate trials per patient, and a wrong referral costs a
+clinician's trust. There the prompted 32B is the right choice: it is already
+loaded for the agent, and the extra seconds do not matter. The fine-tuned 4B
+would be the choice for screening thousands of trials per patient, or on a
+machine without room for the 32B, with a person reading everything it marks
+eligible. \todo{Your voice: this is the deployment judgement the rubric asks
+for. Keep, change, or replace.}
+
+\subsection{Error Analysis}
+
+On the 300 test pairs, both models were right on 151 and both wrong on 68.
+The prompted model alone was right on 48, the fine-tuned model alone on 33.
+The dev set gave the same picture (99, 34, 32 and 15 of 180). The errors
+overlap more than chance would give, and the shared errors are in the
+\emph{excluded} class. Table~\ref{tab:errors} lists the most common error
+patterns on test.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lr}
+\toprule
+True label $\rightarrow$ prompted / fine-tuned & Pairs \\
+\midrule
+not relevant $\rightarrow$ not relevant / excluded & 27 \\
+eligible $\rightarrow$ excluded / excluded & 19 \\
+not relevant $\rightarrow$ excluded / excluded & 17 \\
+excluded $\rightarrow$ eligible / eligible & 15 \\
+eligible $\rightarrow$ excluded / eligible & 15 \\
+excluded $\rightarrow$ not relevant / excluded & 13 \\
+excluded $\rightarrow$ excluded / eligible & 10 \\
+eligible $\rightarrow$ eligible / excluded & 9 \\
+\bottomrule
+\end{tabular}
+\caption{Most common error patterns on the 300 test pairs: the true label, then what each model answered.}
+\label{tab:errors}
+\end{table}
+
+The examples below are from the dev set, where I read the predictions pair
+by pair. The test counts above show the same four patterns.
+
+\textbf{Both models miss an exclusion rule that the note states plainly.}
+Fifteen test pairs and eleven dev pairs. The pair in Section~1.B is one of
+them: a 78-year-old with a history of BPH and a 2 cm stricture, against a
+trial that excludes BPH and strictures over 10 mm. Both models answered
+\emph{eligible}. The condition matches and the first inclusion rule (``male
+urethral stricture'') is met, and neither model went on to check the
+exclusion list against the note. The same patient against a second
+stricture trial drew the same wrong answer from both.
+
+\textbf{Both models call a relevant-but-excluded trial ``not relevant''.}
+Eleven dev pairs. On test the fine-tuned model mostly stopped making this
+error, and the prompted model kept making it (13 pairs). These are trials for
+the patient's disease with a rule the patient fails, such as an age window or
+a required prior treatment. The models read the failed rule as ``wrong
+trial'' rather than ``right trial, patient shut out'', which is exactly the
+distinction the \emph{excluded} label exists to make.
+
+\textbf{The fine-tuned model over-uses ``excluded''.} This is its largest
+error and it grew on test: it alone called 27 not-relevant trials and 9
+eligible ones \emph{excluded}, and it joined the prompted model on 17 and 19
+more. On dev the counts were seven and nine. One example: a 46-year-old with
+major depressive disorder against a remote neurostimulation trial with a long
+inclusion list (age, residency, a PHQ-8 score window, English). The note
+satisfies every rule. The prompted model said \emph{eligible} and the
+fine-tuned model said \emph{excluded}. Training on a set with one third
+\emph{excluded} pairs seems to have taught the small model that a long list
+of rules usually hides one the patient fails.
+
+\textbf{The prompted model is more careful with the hard class, but not
+reliably.} It alone caught a 9-year-old with short stature who is not on
+growth hormone, against a trial that requires current growth hormone
+treatment (the true label is \emph{excluded}, and the fine-tuned model said
+\emph{eligible}), and a
+haemophilia A patient on factor VIII against a trial that requires a
+different product. In both cases a single inclusion rule is contradicted by
+the note, which the larger model checked and the smaller one did not.
+
+\section{Conclusion}
+
+I built an evaluator that reads a patient's note and a clinical trial's
+record and says whether the patient is eligible, excluded, or the trial is
+not relevant, using physician judgements from TREC Clinical Trials 2021 and
+2022. A prompted Qwen3-32B reached 0.663 accuracy on 300 unseen test pairs,
+and a Qwen3-4B fine-tuned with QLoRA on 900 pairs reached 0.613. The two made
+the dangerous error, calling an unsuitable trial eligible, at the same rate.
+Two results went against my expectations: adding solved examples to the
+prompt reduced performance, and rewriting the criteria as a checklist
+reduced it too. For both models the hard case is a trial that is for the
+patient's disease but has a rule the patient fails. The prompted model will
+serve as the trial judge in the actionability report. The fine-tuned model
+needs far more data or a larger base model before it is worth deploying.
+\todo{Your voice: adjust.}
+
+\section*{Team member contributions}
+
+Single-author project. \todo{State how you used coding assistants, as the
+sample report does.}
+
+\begin{thebibliography}{99}
+\bibitem[Roberts et al.(2021)]{roberts2021} Kirk Roberts, Dina Demner-Fushman, Ellen M. Voorhees,
+  Steven Bedrick, and William R. Hersh. 2021. Overview of the TREC 2021
+  Clinical Trials Track. In \emph{Proceedings of TREC 2021}.
+\bibitem[Roberts et al.(2022)]{roberts2022} Kirk Roberts, Dina Demner-Fushman, Ellen M. Voorhees,
+  Steven Bedrick, and William R. Hersh. 2022. Overview of the TREC 2022
+  Clinical Trials Track. In \emph{Proceedings of TREC 2022}.
+\bibitem[Aguiar et al.(2025)]{nli4pr} Mathilde Aguiar, Pierre Zweigenbaum, and Nona Naderi. 2025.
+  Am I eligible? Natural language inference for clinical trial patient
+  recruitment: the patient's point of view. In \emph{Proceedings of the
+  Second Workshop on Patient-Oriented Language Processing (CL4Health)},
+  pages 243--259.
+\bibitem[Aljohani et al.(2026)]{aljohani2026} Manar Aljohani, Brandon Ho, Kenneth McKinley, Dennis Ren,
+  and Xuan Wang. 2026. Domain-adapted small language models for reliable
+  clinical triage. arXiv:2604.26766.
+\bibitem[Hu et al.(2021)]{hu2021} Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu,
+  Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. 2021. LoRA: Low-rank
+  adaptation of large language models. arXiv:2106.09685.
+\bibitem[Dettmers et al.(2023)]{dettmers2023} Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, and Luke
+  Zettlemoyer. 2023. QLoRA: Efficient finetuning of quantized LLMs.
+  arXiv:2305.14314.
+\bibitem[Yang et al.(2025)]{qwen3} An Yang et al. 2025. Qwen3 technical report. arXiv:2505.09388.
+\end{thebibliography}
+
+\appendix
+
+\section{Reproducibility}
+
+\textbf{Code.} \url{https://github.com/jialanm/aitx-agent}, folder
+\texttt{trial\_eligibility\_evaluator}. The scripts are \texttt{build\_trec\_pairs.py} (data),
+\texttt{prompt\_search.py} (prompted models), \texttt{finetune\_lora.py}
+(fine-tuning) and \texttt{score\_adapter.py} (test scoring). Each run
+writes its predictions and metrics with the model name, precision, decoding
+settings and git commit.
+
+\textbf{Data and sets.} Hugging Face dataset
+\texttt{tirandazdylan/trec-ct-matching}, which holds the TREC Clinical
+Trials 2021 and 2022 topics, judgements and a ClinicalTrials.gov snapshot of
+2021-04-27. The dataset's own \texttt{split} column assigns each of the 125
+patients to train (82), validation (13) or test (30). Within each set,
+pairs were drawn per label with Python's \texttt{random.Random(11967)}:
+300, 60 and 100 pairs per label, with at most 15, 15 and 10 pairs per
+patient per label. Command:
+\texttt{uv run --group hw12 python trial\_eligibility\_evaluator/build\_trec\_pairs.py}.
+
+\textbf{Models.} Prompted: \texttt{Qwen/Qwen3-32B-FP8} (the publisher's FP8
+checkpoint), \texttt{Qwen/Qwen3-8B} and
+\texttt{meta-llama/Llama-3.1-8B-Instruct} in bfloat16. Fine-tuned:
+\texttt{Qwen/Qwen3-4B} loaded in 4-bit NF4. All on one NVIDIA L40S (AWS
+g6e.xlarge).
+
+\textbf{Decoding.} Greedy (\texttt{do\_sample=False}), thinking mode off,
+at most 12 new tokens for the prompted models and 8 for the fine-tuned
+model. The first words of the output are matched to the three labels.
+
+\textbf{Final prompt.} The system message is given in full in
+Section~1.D. The user message is \texttt{Patient:} followed by the case
+text, a blank line, \texttt{Trial:} followed by the trial record (title,
+conditions, interventions, sex and age line, and the criteria block
+verbatim), a blank line, and \texttt{Answer:}. No examples. Command:
+\texttt{uv run --group hw12 python trial\_eligibility\_evaluator/prompt\_search.py --split test
+--formats full --verbalizers words --shots 0}.
+
+\textbf{Fine-tuning.} QLoRA on Qwen3-4B: 4-bit NF4 base with double
+quantization, bfloat16 compute, LoRA rank 16, alpha 16, dropout 0.05, on
+\texttt{q\_proj, k\_proj, v\_proj, o\_proj, gate\_proj, up\_proj,
+down\_proj}. Learning rate $10^{-5}$, cosine schedule, warm-up 3 percent of
+steps, paged 8-bit AdamW, no weight decay, batch size 1 with 8-step gradient
+accumulation, gradient checkpointing, prompts cut from the front to 3{,}072
+tokens, 3 epochs (339 steps), dev loss every 50 steps, best checkpoint kept,
+early stopping patience 3. Seed 11967 everywhere. Command:
+\texttt{uv run --group hw12 python trial\_eligibility\_evaluator/finetune\_lora.py --epochs 3}, then
+\texttt{uv run --group hw12 python trial\_eligibility\_evaluator/score\_adapter.py --split test}.
+
+\textbf{Commits.} Prompt search at \texttt{dc6afc5}, fine-tuning at
+\texttt{75c902c}, test scoring at \texttt{62aacb6}.
+
+\end{document}

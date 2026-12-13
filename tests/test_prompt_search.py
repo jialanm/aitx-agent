@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "hw12"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "trial_eligibility_evaluator"))
 from prompt_search import FORMATS, build_messages, metrics, parse_label, pick_shots  # noqa: E402
 
 PAIR = {

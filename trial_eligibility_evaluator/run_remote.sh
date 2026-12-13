@@ -6,13 +6,14 @@
 # (stop keeps the disk; the results also stay on the instance).
 #
 # Usage:
-#   HOST=ubuntu@1.2.3.4 KEY=~/.ssh/cmu_llm_11967.pem hw12/run_remote.sh lora_qwen3_4b \
-#     "uv run --group hw12 python hw12/finetune_lora.py --epochs 3 --out data/hw12/lora_qwen3_4b" \
+#   HOST=ubuntu@1.2.3.4 KEY=~/.ssh/cmu_llm_11967.pem trial_eligibility_evaluator/run_remote.sh lora_qwen3_4b \
+#     "uv run --group hw12 python trial_eligibility_evaluator/finetune_lora.py --epochs 3 --out data/hw12/lora_qwen3_4b" \
 #     data/hw12/lora_qwen3_4b
 #
 # Arguments: NAME (log name), JOB (command run inside ~/aitx-agent), RESULT_DIR (relative to ~/aitx-agent).
 # Environment: KEY (ssh key file), INSTANCE (default g6e), REGION (default us-east-1), USER_NAME (default ubuntu),
-#              LOCAL_DIR (default data/hw12), POLL (seconds between checks, default 60).
+#              LOCAL_DIR (default data/hw12), POLL (seconds between checks, default 60),
+#              HF_TOKEN (optional; passed to the job for gated Hugging Face models such as Llama).
 # The instance is started first, retrying every 15 seconds while AWS reports no capacity, and its
 # address is read from AWS, so HOST need not be given; set HOST=user@address to skip the start.
 # Set ATTACH=1 (with HOST) to skip starting the job and only poll, copy and stop, for a job
@@ -47,6 +48,9 @@ echo "$(date +%H:%M:%S) starting $NAME on $HOST"
 # A non-interactive shell skips .bashrc, so uv and the NCBI key are not there by default:
 # put uv's install dirs on the PATH and import the key line from .bashrc before the job.
 SETUP='export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; eval "$(grep -E "^export NCBI_API_KEY=" ~/.bashrc 2>/dev/null)"; cd ~/aitx-agent'
+# A Hugging Face token given on the laptop is exported inside the job, so gated models download;
+# it travels only in the ssh command and is never written to the log.
+if [ -n "${HF_TOKEN:-}" ]; then SETUP="export HF_TOKEN=$HF_TOKEN; $SETUP"; fi
 if [ -z "${ATTACH:-}" ]; then
   # setsid detaches the job from the ssh session and </dev/null closes its input, so this
   # ssh call returns at once instead of holding the connection open for the job's lifetime.
