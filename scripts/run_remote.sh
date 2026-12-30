@@ -74,11 +74,13 @@ SETUP='export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; eval "$(grep -E "^
 # it travels only in the ssh command and is never written to the log.
 if [ -n "${HF_TOKEN:-}" ]; then SETUP="export HF_TOKEN=$HF_TOKEN; $SETUP"; fi
 if [ -z "${ATTACH:-}" ]; then
-  # setsid detaches the job from the ssh session and </dev/null closes its input, so this
-  # ssh call returns at once instead of holding the connection open for the job's lifetime.
+  # setsid detaches the job from the ssh session and </dev/null closes its input. ssh -f puts
+  # ssh itself in the background as soon as it has connected, so this script goes on to the
+  # polling loop even when the remote side keeps the connection open (it did, twice).
   AFTER=""; if [ "$SELF_STOP" = 1 ]; then AFTER="; sleep $GRACE; sudo shutdown -h now"; fi
-  "${SSH[@]}" "$SETUP && mkdir -p logs && rm -f logs/$NAME.done && \
+  ssh -f -i "$KEY" -o StrictHostKeyChecking=accept-new "$HOST" "$SETUP && mkdir -p logs && rm -f logs/$NAME.done && \
     setsid nohup bash -c '$SETUP; $JOB; echo \$? > logs/$NAME.done$AFTER' > logs/$NAME.log 2>&1 < /dev/null &"
+  sleep 5
 else
   echo "$(date +%H:%M:%S) ATTACH set: not starting the job, polling for logs/$NAME.done"
 fi
