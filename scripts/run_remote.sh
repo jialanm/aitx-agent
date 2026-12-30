@@ -6,7 +6,7 @@
 # (stop keeps the disk; the results also stay on the instance).
 #
 # Usage:
-#   HOST=ubuntu@1.2.3.4 KEY=~/.ssh/cmu_llm_11967.pem trial_eligibility_evaluator/run_remote.sh lora_qwen3_4b \
+#   HOST=ubuntu@1.2.3.4 KEY=~/.ssh/cmu_llm_11967.pem scripts/run_remote.sh lora_qwen3_4b \
 #     "uv run --group hw12 python trial_eligibility_evaluator/finetune_lora.py --epochs 3 --out data/hw12/lora_qwen3_4b" \
 #     data/hw12/lora_qwen3_4b
 #
