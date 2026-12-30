@@ -2,8 +2,10 @@
 # Run a GPU job on the EC2 instance from the laptop, copy its results back, then stop the instance.
 #
 # The job runs under nohup on the instance, so a dropped SSH connection does not kill it; this
-# script polls for a done-marker, copies the result folder and the log, and stops the instance
-# (stop keeps the disk; the results also stay on the instance).
+# script polls for a done-marker, copies the result folder and the log, and stops the instance.
+# The stop runs on every exit once the instance is up, including a failed job, a failed copy, or
+# Ctrl-C, so a mistake never leaves the instance running. Stop keeps the disk, so a failed job's
+# results and log stay on the instance for a retry.
 #
 # Usage:
 #   HOST=ubuntu@1.2.3.4 KEY=~/.ssh/cmu_llm_11967.pem scripts/run_remote.sh lora_qwen3_4b \
@@ -25,6 +27,18 @@ KEY=${KEY:?set KEY=path/to/key.pem}
 INSTANCE=${INSTANCE:-i-03256ddf79df2a182}; REGION=${REGION:-us-east-1}; USER_NAME=${USER_NAME:-ubuntu}
 LOCAL_DIR=${LOCAL_DIR:-data/hw12}; POLL=${POLL:-60}
 
+# Stop the instance on any exit after it is known to be up. STOP_ON_EXIT stays 0 while the
+# start is still being retried, so an interrupted wait does not try to stop a stopped instance.
+STOP_ON_EXIT=0
+stop_instance() {
+  if [ "$STOP_ON_EXIT" = 1 ]; then
+    aws ec2 stop-instances --instance-ids "$INSTANCE" --region "$REGION" >/dev/null 2>&1 \
+      && echo "$(date +%H:%M:%S) stop requested for $INSTANCE" \
+      || echo "$(date +%H:%M:%S) could not request a stop for $INSTANCE; stop it in the console"
+  fi
+}
+trap stop_instance EXIT
+
 if [ -z "${HOST:-}" ]; then
   until aws ec2 start-instances --instance-ids "$INSTANCE" --region "$REGION" >/dev/null 2>/tmp/start_err.txt; do
     if grep -q "InsufficientInstanceCapacity" /tmp/start_err.txt; then
@@ -39,10 +53,12 @@ if [ -z "${HOST:-}" ]; then
   ADDRESS=$(aws ec2 describe-instances --instance-ids "$INSTANCE" --region "$REGION" \
     --query "Reservations[0].Instances[0].PublicIpAddress" --output text)
   HOST="$USER_NAME@$ADDRESS"
+  STOP_ON_EXIT=1
   echo "$(date +%H:%M:%S) instance running at $ADDRESS; waiting for ssh"
   until ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$HOST" true 2>/dev/null; do sleep 10; done
 fi
 SSH=(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 "$HOST")
+STOP_ON_EXIT=1   # HOST given or found: the instance is up either way
 
 echo "$(date +%H:%M:%S) starting $NAME on $HOST"
 # A non-interactive shell skips .bashrc, so uv and the NCBI key are not there by default:
@@ -72,11 +88,8 @@ scp -i "$KEY" -r "$HOST:~/aitx-agent/$RESULT_DIR" "$LOCAL_DIR/"
 scp -i "$KEY" "$HOST:~/aitx-agent/logs/$NAME.log" "$LOCAL_DIR/"
 echo "$(date +%H:%M:%S) copied $RESULT_DIR and logs/$NAME.log to $LOCAL_DIR/"
 
-if [ "$EXIT" = "0" ]; then
-  aws ec2 stop-instances --instance-ids "$INSTANCE" --region "$REGION" >/dev/null
-  echo "$(date +%H:%M:%S) stop requested for $INSTANCE"
-else
-  echo "$(date +%H:%M:%S) job failed (exit $EXIT); instance left running for a retry. Last log lines:"
+if [ "$EXIT" != "0" ]; then
+  echo "$(date +%H:%M:%S) job failed (exit $EXIT); its results and log stay on the instance's disk. Last log lines:"
   tail -n 5 "$LOCAL_DIR/$NAME.log"
 fi
-exit "$EXIT"
+exit "$EXIT"   # the EXIT trap stops the instance
