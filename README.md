@@ -27,13 +27,17 @@ learned, is at **[jialanm.github.io/aitx-agent](https://jialanm.github.io/aitx-a
 The per-run tables, the three reviewed cases, and the regressions are in
 [progress_reports/](progress_reports/).
 
-**Status (December 2026).** The code implements the challenge's Phase 1
-question-answering task, which closed on June 30, 2026, and a first version of
-the final task, [Actionability Report Generation](https://aitxchallenge.org/#markdown-report-template),
-which takes the same patient input without a question and returns a structured
-markdown report. The report is built as a chain of goals, one short conversation
-per report subsection; goal 1 (existing targeted therapies) is implemented and
-the other subsections state that they are not yet assessed.
+**Status (December 2026).** The Phase 1 question-answering task closed on
+June 30, 2026. The final task, [Actionability Report Generation](https://aitxchallenge.org/#markdown-report-template),
+is due January 5, 2027: the same patient input without a question, returning
+a markdown report in the challenge's template. The report chain is complete,
+five goals covering the template's sections (targeted therapies, supportive
+care and precautions, trials, off-label and repurposing, bespoke therapies),
+and `scripts/build_submission.py` runs it on the challenge's patient cases
+and writes the submission file. The separate
+[trial_eligibility_evaluator/](trial_eligibility_evaluator/) folder holds a
+course project that judges whether a patient qualifies for a trial, intended
+as the check on the report's trial section.
 
 ## How it works
 
