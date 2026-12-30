@@ -15,7 +15,9 @@
 # Arguments: NAME (log name), JOB (command run inside ~/aitx-agent), RESULT_DIR (relative to ~/aitx-agent).
 # Environment: KEY (ssh key file), INSTANCE (default g6e), REGION (default us-east-1), USER_NAME (default ubuntu),
 #              LOCAL_DIR (default data/hw12), POLL (seconds between checks, default 60),
-#              HF_TOKEN (optional; passed to the job for gated Hugging Face models such as Llama).
+#              HF_TOKEN (optional; passed to the job for gated Hugging Face models such as Llama),
+#              SELF_STOP (default 1: the instance shuts itself down GRACE seconds after the job ends),
+#              GRACE (default 600).
 # The instance is started first, retrying every 15 seconds while AWS reports no capacity, and its
 # address is read from AWS, so HOST need not be given; set HOST=user@address to skip the start.
 # Set ATTACH=1 (with HOST) to skip starting the job and only poll, copy and stop, for a job
@@ -26,6 +28,10 @@ NAME=${1:?name}; JOB=${2:?job command}; RESULT_DIR=${3:?result dir on the instan
 KEY=${KEY:?set KEY=path/to/key.pem}
 INSTANCE=${INSTANCE:-i-03256ddf79df2a182}; REGION=${REGION:-us-east-1}; USER_NAME=${USER_NAME:-ubuntu}
 LOCAL_DIR=${LOCAL_DIR:-data/hw12}; POLL=${POLL:-60}
+# After the job ends, the instance also shuts itself down, GRACE seconds later, so it stops even
+# if this watcher is asleep or dead. GRACE gives the watcher time to copy the results first; the
+# results stay on the disk either way. Set SELF_STOP=0 to turn this off.
+SELF_STOP=${SELF_STOP:-1}; GRACE=${GRACE:-600}
 
 # Stop the instance on any exit after it is known to be up. STOP_ON_EXIT stays 0 while the
 # start is still being retried, so an interrupted wait does not try to stop a stopped instance.
@@ -70,8 +76,9 @@ if [ -n "${HF_TOKEN:-}" ]; then SETUP="export HF_TOKEN=$HF_TOKEN; $SETUP"; fi
 if [ -z "${ATTACH:-}" ]; then
   # setsid detaches the job from the ssh session and </dev/null closes its input, so this
   # ssh call returns at once instead of holding the connection open for the job's lifetime.
+  AFTER=""; if [ "$SELF_STOP" = 1 ]; then AFTER="; sleep $GRACE; sudo shutdown -h now"; fi
   "${SSH[@]}" "$SETUP && mkdir -p logs && rm -f logs/$NAME.done && \
-    setsid nohup bash -c '$SETUP; $JOB; echo \$? > logs/$NAME.done' > logs/$NAME.log 2>&1 < /dev/null &"
+    setsid nohup bash -c '$SETUP; $JOB; echo \$? > logs/$NAME.done$AFTER' > logs/$NAME.log 2>&1 < /dev/null &"
 else
   echo "$(date +%H:%M:%S) ATTACH set: not starting the job, polling for logs/$NAME.done"
 fi
