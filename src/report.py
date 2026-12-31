@@ -241,15 +241,18 @@ NOT_ASSESSED = "Not yet assessed in this version."
 # cited for a specific measure it never names; a rat base-editing study
 # of a point mutation, cited for "likely eligible" on a duplication). The
 # instruction now names those cases.
+# The clause telling the evaluator to reject a heading or a line describing
+# the document was added and reverted on 2026-12-31: the mechanical check in
+# DOCUMENT_QUOTE already drops those records before the evaluator sees them,
+# and the clause made the evaluator stricter on everything else, rejecting a
+# precaution and a bespoke strategy that the previous run had accepted.
 EVALUATOR_INSTRUCTION = (
     "You judge whether a quoted sentence from a source supports a claim. Reply SUPPORTED only if every "
     "part of the claim is stated by the quote, or follows from the quote by the reasoning given. Reply "
     "NOT SUPPORTED if any of these holds: the quote carries a restriction (age, organ function, variant "
     "type, population, species or model system) that the claim ignores or does not satisfy; the claim "
     "names a specific agent, measure or verdict the quote does not name and the reasoning does not derive; "
-    "the quote is a general statement of goals rather than a statement about the claimed item; the quote is "
-    "a heading, a title, or a line describing what the document covers, rather than a sentence stating the "
-    "claimed fact. Reply with "
+    "the quote is a general statement of goals rather than a statement about the claimed item. Reply with "
     "SUPPORTED or NOT SUPPORTED on the first line, then one sentence naming the part of the claim the "
     "quote does or does not cover.\n"
     "The patient record is given. Reply NOT SUPPORTED if the reasoning rests on something about this "
