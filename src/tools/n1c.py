@@ -139,7 +139,7 @@ class N1CGuidelinesTool(BaseTool):
             logger.warning(f"PMC efetch failed: {msg}")
             return None, f"request failed ({msg})"
         if resp.status_code != 200 or "<article" not in resp.text:
-            logger.warning(f"PMC efetch HTTP {resp.status_code}, no article in body: {resp.text[:200]!r}")
+            logger.warning(f"PMC efetch HTTP {resp.status_code}, no article in body: {redact_ncbi_key(resp.text[:200])!r}")
             return None, f"HTTP {resp.status_code}, no article in reply"
         self._article_xml = resp.text
         return self._article_xml, ""
