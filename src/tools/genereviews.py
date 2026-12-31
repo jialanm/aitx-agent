@@ -95,8 +95,19 @@ class GeneReviewsTool(BaseTool):
                                 "clinical, diagnosis, counseling, or all"
                             ),
                         },
+                        "title": {
+                            "type": "string",
+                            "description": (
+                                "Words from a chapter title, to find a chapter when the "
+                                "gene has none indexed: a disease name from the patient "
+                                "block's disease context (e.g. 'Baker-Gordon', "
+                                "'spinocerebellar ataxia'), or an overview such as "
+                                "'epilepsy overview' or 'ataxia overview'. Returns the "
+                                "matching chapters, or fetches the one match."
+                            ),
+                        },
                     },
-                    "required": ["gene"],
+                    "required": [],
                 },
             },
         }
@@ -104,19 +115,39 @@ class GeneReviewsTool(BaseTool):
     def execute(self, **kwargs) -> tuple[str, list[EvidenceRecord]]:
         gene = (kwargs.get("gene") or "").strip().upper()
         nbk = (kwargs.get("nbk") or "").strip().upper()
+        title = (kwargs.get("title") or "").strip()
         section = (kwargs.get("section") or "management").strip().lower()
         evidence: list[EvidenceRecord] = []
-        if not gene and not nbk:
-            return "GeneReviews: no gene or chapter given.", evidence
+        if not gene and not nbk and not title:
+            return "GeneReviews: no gene, chapter or title words given.", evidence
 
         failure = self._load_index()
         if failure:
             return f"GeneReviews returned nothing: {failure}", evidence
 
+        if not nbk and title:
+            # A chapter found by its title: the route when the gene has no
+            # chapter and the disease name comes from the disease context.
+            words = [w for w in re.split(r"[^a-z0-9]+", title.lower()) if len(w) > 2]
+            hits = [n for n, ch in self._chapters.items()
+                    if all(w in ch.get("title", "").lower() for w in words)] if words else []
+            if not hits:
+                return (f"GeneReviews has no chapter whose title contains {title!r}. Try fewer or different words, "
+                        "or an overview chapter (for example 'epilepsy overview', 'ataxia overview')."), evidence
+            if len(hits) > 1:
+                lines = [f"GeneReviews chapters whose title contains {title!r} ({len(hits)}); call again with the accession that matches the patient:"]
+                for n in hits[:12]:
+                    ch = self._chapters.get(n, {})
+                    lines.append(f"- {n}: {ch.get('title', '(title not in index)')} (PMID {ch.get('pmid', '?')})")
+                return "\n".join(lines), evidence
+            nbk = hits[0]
+
         if not nbk:
             nbks = self._gene_to_nbks.get(gene, [])
             if not nbks:
-                return f"GeneReviews has no chapter indexed to gene {gene}.", evidence
+                return (f"GeneReviews has no chapter indexed to gene {gene}. Search by disease instead: call again with "
+                        "title set to words from a disease name in the patient block's disease context, or to an "
+                        "overview chapter ('epilepsy overview', 'ataxia overview')."), evidence
             if len(nbks) > 1:
                 # A menu, not a record consulted: no evidence links, so nothing is
                 # cited until a chapter is fetched (run 3: 6 of 11 unsupported
@@ -226,6 +257,6 @@ class GeneReviewsTool(BaseTool):
             logger.warning(f"GeneReviews request failed: {url}: {msg}")
             return None, f"request failed ({msg})"
         if resp.status_code != 200:
-            logger.warning(f"GeneReviews HTTP {resp.status_code}: {url}: {resp.text[:200]!r}")
+            logger.warning(f"GeneReviews HTTP {resp.status_code}: {url}: {redact_ncbi_key(resp.text[:200])!r}")
             return None, f"HTTP {resp.status_code}"
         return resp.text, ""

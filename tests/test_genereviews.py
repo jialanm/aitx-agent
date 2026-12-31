@@ -82,7 +82,7 @@ def test_overview_chapter_without_sections_returns_whole_abstract(recorded):
 def test_gene_without_a_chapter_is_said_so(recorded):
     summary, evidence = GeneReviewsTool().execute(gene="SLC35A2")
 
-    assert summary == "GeneReviews has no chapter indexed to gene SLC35A2."
+    assert summary.startswith("GeneReviews has no chapter indexed to gene SLC35A2.")
     assert evidence == []
 
 
@@ -102,3 +102,27 @@ def test_index_download_failure_is_reported(monkeypatch, caplog):
 
     assert summary.startswith("GeneReviews returned nothing: gene index unavailable (request failed (503 Server Error after 5 attempts")
     assert evidence == []
+
+
+def test_title_words_find_the_one_matching_chapter_and_fetch_it(recorded):
+    text, evidence = GeneReviewsTool().execute(title="hereditary ataxia overview")
+    assert text.startswith("GeneReviews: Hereditary Ataxia Overview (NBK1138")
+    assert [e.url for e in evidence] == ["https://www.ncbi.nlm.nih.gov/books/NBK1138/"]
+
+
+def test_title_words_with_several_matches_list_them_without_evidence(recorded):
+    text, evidence = GeneReviewsTool().execute(title="overview")
+    assert text.startswith("GeneReviews chapters whose title contains 'overview'")
+    assert "NBK1138: Hereditary Ataxia Overview" in text
+    assert evidence == []
+
+
+def test_title_words_with_no_match_say_so(recorded):
+    text, evidence = GeneReviewsTool().execute(title="no such disease xyz")
+    assert text.startswith("GeneReviews has no chapter whose title contains")
+    assert evidence == []
+
+
+def test_gene_without_a_chapter_points_to_the_title_search(recorded):
+    text, _ = GeneReviewsTool().execute(gene="ACTL6B")
+    assert "no chapter indexed to gene ACTL6B" in text and "title set to" in text
