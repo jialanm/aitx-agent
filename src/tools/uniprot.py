@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import requests
 
@@ -78,7 +79,8 @@ class UniProtTool(BaseTool):
                     "fields": (
                         "accession,gene_names,protein_name,ft_domain,ft_site,"
                         "ft_act_site,ft_binding,ft_motif,cc_function,"
-                        "cc_catalytic_activity,cc_subcellular_location,length"
+                        "cc_catalytic_activity,cc_subcellular_location,length,"
+                        "cc_disease,ft_variant"
                     ),
                     "size": 1,
                 },
@@ -128,6 +130,14 @@ class UniProtTool(BaseTool):
                             locs.append(loc)
                     if locs:
                         parts.append(f"Subcellular location: {', '.join(locs[:3])}")
+
+            # Diseases the gene causes, and the disease each known variant is
+            # annotated with. Three of the four challenge genes have no
+            # GeneReviews chapter, so this is where the disease name comes
+            # from; and a residue's neighbours settle which of a gene's
+            # diseases the variant belongs to (SPTLC1 residue 39: ALS27, not
+            # HSAN1A; 2026-12-31).
+            parts.extend(self._disease_lines(entry, protein_position))
 
             # Domains and features
             features = entry.get("features", [])
@@ -189,10 +199,72 @@ class UniProtTool(BaseTool):
 
             parts.append(f"URL: {url}")
             summary = "\n".join(parts)
-            return summary[:3000], evidence
+            return summary[:4000], evidence
 
         except requests.RequestException as e:
             return f"UniProt API error: {e}", evidence
+
+    @staticmethod
+    def _disease_lines(entry: dict, protein_position: int | None, window: int = 15) -> list[str]:
+        """UniProt's 'Involvement in disease' comments and its disease-annotated
+        natural variants: one line per disease, one line of positions per
+        disease, and the variants within `window` residues of the patient's."""
+        lines: list[str] = []
+        diseases = []
+        for comment in entry.get("comments", []):
+            if comment.get("commentType") != "DISEASE":
+                continue
+            dz = comment.get("disease") or {}
+            name = dz.get("diseaseId") or ""
+            if not name:
+                continue
+            acronym = dz.get("acronym") or ""
+            mim = (dz.get("diseaseCrossReference") or {}).get("id") or ""
+            desc = (dz.get("description") or "").strip()
+            if len(desc) > 220:
+                desc = desc[:220].rsplit(" ", 1)[0] + "..."
+            tag = ", ".join(x for x in (acronym, f"MIM {mim}" if mim else "") if x)
+            diseases.append(f"{name}" + (f" ({tag})" if tag else "") + (f": {desc}" if desc else ""))
+        if diseases:
+            lines.append("Diseases (UniProt, involvement in disease): " + " | ".join(diseases))
+        else:
+            lines.append("Diseases (UniProt, involvement in disease): none annotated")
+
+        by_disease: dict[str, list[str]] = {}
+        nearby: list[str] = []
+        for feat in entry.get("features", []):
+            if feat.get("type") != "Natural variant":
+                continue
+            desc = (feat.get("description") or "").strip()
+            # "in ALS27", "in HSAN1A": a disease acronym, not "in dbSNP:rs..."
+            # or "in a patient with...", which the first draft counted as
+            # diseases (2026-12-31 dry run: "dbSNP: 151; a: 239").
+            m = re.match(r"in ([A-Z][A-Za-z0-9\-]{1,})", desc)
+            if not m or m.group(1) == "dbSNP":
+                continue
+            loc = feat.get("location", {})
+            start = loc.get("start", {}).get("value")
+            end = loc.get("end", {}).get("value")
+            if start is None:
+                continue
+            pos = f"{start}" if end in (None, start) else f"{start}-{end}"
+            by_disease.setdefault(m.group(1), []).append(pos)
+            if protein_position is not None and abs(start - protein_position) <= window:
+                note = desc.split(";", 1)[0]
+                extra = desc.split(";", 1)[1].strip() if ";" in desc else ""
+                if len(extra) > 120:
+                    extra = extra[:120].rsplit(" ", 1)[0] + "..."
+                nearby.append(f"{pos}: {note}" + (f" ({extra})" if extra else ""))
+        if by_disease:
+            lines.append("Disease-annotated variants by disease (residues): " + "; ".join(
+                f"{d}: {', '.join(ps[:15])}" + (f" and {len(ps) - 15} more" if len(ps) > 15 else "")
+                for d, ps in by_disease.items()))
+        if protein_position is not None:
+            if nearby:
+                lines.append(f"Annotated variants within {window} residues of position {protein_position}: " + "; ".join(nearby[:10]))
+            elif by_disease:
+                lines.append(f"Annotated variants within {window} residues of position {protein_position}: none")
+        return lines
 
     @staticmethod
     def _interpro(accession: str, protein_position: int | None) -> tuple[list[str], str | None]:

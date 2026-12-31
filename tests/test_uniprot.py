@@ -90,3 +90,39 @@ def test_interpro_failure_is_reported_not_hidden(monkeypatch, caplog):
     assert [e.url for e in evidence] == ["https://www.uniprot.org/uniprotkb/P21359/entry"]
     assert "InterPro lookup failed for P21359" in caplog.text
 
+
+
+@pytest.fixture
+def recorded_sptlc1(monkeypatch):
+    """SPTLC1 (O15269) reply recorded on 2026-12-31 with the disease and natural-variant fields."""
+    def fake_get(url, params=None, timeout=None, headers=None):
+        if "interpro" in url:
+            return _Reply(FIXTURES / "interpro_P21359.json")
+        return _Reply(FIXTURES / "uniprot_SPTLC1_0.json")
+    monkeypatch.setattr(uniprot.requests, "get", fake_get)
+
+
+def test_disease_context_names_the_diseases_and_the_variants_near_the_residue(recorded_sptlc1):
+    text, _ = UniProtTool().execute(gene="SPTLC1", protein_position=39)
+    diseases = next(l for l in text.splitlines() if l.startswith("Diseases (UniProt"))
+    assert "Amyotrophic lateral sclerosis 27, juvenile (ALS27, MIM 620285)" in diseases
+    assert "HSAN1A" in diseases
+    by_disease = next(l for l in text.splitlines() if l.startswith("Disease-annotated variants by disease"))
+    assert "ALS27: 20, 23, 38, 39, 40-41" in by_disease
+    assert "HSAN1A: " in by_disease
+    nearby = next(l for l in text.splitlines() if l.startswith("Annotated variants within 15 residues of position 39"))
+    # Residue 39 itself and its neighbours are ALS27; nothing near it is HSAN1A.
+    assert "39: in ALS27" in nearby and "HSAN1A" not in nearby
+
+
+def test_only_disease_acronyms_are_counted_as_diseases(recorded_sptlc1):
+    """A note reading "in dbSNP:rs..." or "in a patient with..." is not a disease."""
+    text, _ = UniProtTool().execute(gene="SPTLC1", protein_position=39)
+    by_disease = next(l for l in text.splitlines() if l.startswith("Disease-annotated variants by disease"))
+    assert "dbSNP:" not in by_disease and " a: " not in by_disease
+
+
+def test_disease_context_without_a_position_lists_diseases_only(recorded_sptlc1):
+    text, _ = UniProtTool().execute(gene="SPTLC1")
+    assert "Diseases (UniProt" in text and "Disease-annotated variants by disease" in text
+    assert "Annotated variants within" not in text
