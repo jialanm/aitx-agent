@@ -61,7 +61,11 @@ GOALS = [
             "guideline-supported treatments directed at the gene, its protein, the pathway or the disease "
             "mechanism, and for each say whether this patient's variant qualifies. Start from the disease "
             "chapter, confirm each candidate's indication and variant restrictions in its label, and use "
-            "PubMed for a therapy the chapter does not name or that is approved outside the United States."
+            "PubMed for a therapy the chapter does not name or that is approved outside the United States. "
+            "The patient block's disease context lists the diseases this gene causes and the disease annotated "
+            "to known variants near this residue. When the variants near this residue belong to a different "
+            "disorder from the chapter the gene points to, treat that disorder as the patient's, say so in each "
+            "record's reasoning, and search PubMed for that disorder's therapies rather than the chapter's."
         ),
         "fields": {
             "therapy": "generic name",
@@ -89,7 +93,12 @@ GOALS = [
             "symptom control) are supportive records, and its 'Agents/circumstances to avoid' sentences are "
             "avoid records. If the clinical context names medications the patient takes, fetch each one's "
             "label and record any interaction or warning that the disease or an established therapy makes "
-            "relevant. One record per agent or procedure, with kind 'supportive' or 'avoid'."
+            "relevant. One record per agent or procedure, with kind 'supportive' or 'avoid'. If GeneReviews has "
+            "no chapter for the gene, search chapters by disease name instead: call search_genereviews with "
+            "title set to a disease name from the patient block's disease context, or to an overview chapter "
+            "('epilepsy overview', 'ataxia overview'); and search PubMed for that disease name with "
+            "'management' or 'treatment'. A review's sentence on supportive care or on agents to avoid is a "
+            "valid source, and the disease context's own description of the disease is the reason it applies."
         ),
         "fields": {
             "agent": "drug, procedure or measure",
@@ -107,8 +116,8 @@ GOALS = [
         "bind": {"search_omim": ["gene"]},
         "instruction": (
             "Find actively recruiting clinical trials (status RECRUITING or NOT_YET_RECRUITING) for which this "
-            "patient may qualify. Search by the gene symbol alone and, if that returns nothing, by the disease "
-            "name; then fetch every candidate by its NCT ID and judge eligibility against its inclusion and "
+            "patient may qualify. Search by the gene symbol alone and, if that returns nothing, by each disease "
+            "name in the patient block's disease context; then fetch every candidate by its NCT ID and judge eligibility against its inclusion and "
             "exclusion criteria using the patient's age, findings and treatments as given. A criterion the "
             "patient record does not settle is stated as a condition, not assumed. One record per trial."
         ),
@@ -168,7 +177,9 @@ GOALS = [
             "Read the N1C guidelines first and apply their criteria to the variant's consequence, exon and "
             "frame from the patient block; use ClinGen dosage sensitivity for knockdown, the genetics reference "
             "for the frame and splicing rules, and PubMed for any such approach already developed for the gene, "
-            "exon or variant. One record per strategy with a verdict and its basis."
+            "exon or variant. One record per strategy with a verdict and its basis. Exon skipping is "
+            "'eligible' only when a source also states that the skipped exon is dispensable for the protein; "
+            "when the frame arithmetic is the only basis, the verdict is 'likely eligible'."
         ),
         "fields": {
             "strategy": "splice correction | exon skipping | transcript knockdown | gene replacement | other: <name>",
@@ -382,6 +393,16 @@ class ReportBuilder:
             if m:
                 position = int(m.group(1))
                 break
+        # The diseases this gene causes and the disease annotated to variants
+        # near this residue, from UniProt, fetched before any goal runs. Three
+        # of the four challenge genes have no GeneReviews chapter and two of
+        # the four clinical contexts name no disease, so without this the
+        # goals had no disease name to search by (first challenge run,
+        # 2026-12-31: supportive care empty in three of four reports, and
+        # SPTLC1 residue 39 read as HSAN1 when its neighbours are ALS27).
+        self.disease_context, self.disease_context_url = self._gene_context(first_gene, position)
+        if self.disease_context:
+            block += "\n\nGene and disease context (UniProt, fetched automatically):\n" + self.disease_context
         # VEP's own consequence terms, for the description check on each
         # record's reasoning. The report prints that reasoning, so a
         # description the data contradicts would reach the reader.
@@ -396,6 +417,22 @@ class ReportBuilder:
             "clinical_context": report_input.patient.clinical_context,
         }
         return block, inputs
+
+    def _gene_context(self, gene: str, position: int | None) -> tuple[str, str]:
+        """The UniProt disease lines for the gene (text, URL), or ('', '')."""
+        tool = self.agent.tools.get("query_uniprot")
+        if tool is None or not gene:
+            return "", ""
+        kwargs = {"gene": gene, "protein_position": position}
+        try:
+            summary, found = self.agent._call_tool(tool, "query_uniprot", kwargs, "step1")
+        except Exception as e:
+            logger.error(f"Step-1 disease context lookup failed for {gene}: {e}")
+            return "", ""
+        lines = [l for l in summary.splitlines()
+                 if l.startswith(("Diseases (UniProt", "Disease-annotated variants", "Annotated variants within"))]
+        url = next((r.url for r in found if "uniprot.org" in r.url), "")
+        return "\n".join(lines), url
 
     def _tools_for(self, goal: dict, inputs: dict) -> list[BaseTool]:
         tools = []
@@ -943,7 +980,8 @@ class ReportBuilder:
         for section, subsections in TEMPLATE:
             out.append(f"## {section}")
             if section == "Summary":
-                out.append(self._summary(report_input, filled))
+                out.append(self._summary(report_input, filled, getattr(self, "disease_context", ""),
+                                         getattr(self, "disease_context_url", "")))
             out.append("")
             for sub in subsections:
                 out.append(f"### {sub}")
@@ -963,10 +1001,15 @@ class ReportBuilder:
         return "\n".join(out).rstrip() + "\n"
 
     @staticmethod
-    def _summary(report_input: ReportInput, filled: dict[str, list[dict]]) -> str:
+    def _summary(report_input: ReportInput, filled: dict[str, list[dict]], disease_context: str = "",
+                 disease_context_url: str = "") -> str:
         variants = "; ".join(f"{v.gene} {v.transcript}:{v.variant_cdna} ({v.variant_protein}, {v.zygosity})"
                              for v in report_input.patient.genotype)
         lines = [f"Patient: {variants}. {report_input.patient.clinical_context}", ""]
+        if disease_context:
+            src = f" Source: {disease_context_url}" if disease_context_url else ""
+            lines.append("Gene and disease context (UniProt): " + " ".join(disease_context.splitlines()) + src)
+            lines.append("")
         tier1 = filled.get("Existing Targeted Therapies", [])
         lines.append("Tier 1: " + ("established targeted therapy: " + "; ".join(
             f"{r.get('therapy')} (applies: {r.get('applies_to_patient')})" for r in tier1) + "."

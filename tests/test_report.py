@@ -104,7 +104,10 @@ def scripted(monkeypatch):
             _stub("query_pharos", ["gene"], "PHAROS target AGXT: no approved drugs", "https://pharos.nih.gov/targets/P21549"),
             _stub("n1c_aso_guidelines", ["section"], N1C, N1C_URL),
             _stub("clingen_dosage", ["gene"], "ClinGen dosage AGXT: no curation", "https://search.clinicalgenome.org/kb/genes/HGNC:341"),
-            _stub("query_uniprot", ["gene", "protein_position"], "Protein: AGT (P21549)", "https://www.uniprot.org/uniprotkb/P21549/entry", up_calls),
+            _stub("query_uniprot", ["gene", "protein_position"],
+                  "Protein: AGT (P21549)\nDiseases (UniProt, involvement in disease): Hyperoxaluria, primary, 1 (HP1, MIM 259900): "
+                  "An autosomal recessive disorder of glyoxylate metabolism.\nDisease-annotated variants by disease (residues): HP1: 41, 152, 170",
+                  "https://www.uniprot.org/uniprotkb/P21549/entry", up_calls),
         ]
         agent = Agent(model=None, tokenizer=None, tools=tools)
         return ReportBuilder(agent), agent, gr_calls, up_calls
@@ -160,7 +163,8 @@ def test_five_goals_fill_every_section_in_order(scripted):
     assert headings == expected
     assert "Not yet assessed" not in md
     assert gr_calls[0] == {"nbk": "NBK1283", "gene": "AGXT"}                     # bound by the harness
-    assert up_calls == [{"gene": "AGXT", "protein_position": 11}]                 # protein position from VEP, bound
+    # Step 1 fetches the disease context with the VEP position; goal 5 calls UniProt again with it bound.
+    assert up_calls == [{"gene": "AGXT", "protein_position": 11}, {"gene": "AGXT", "protein_position": 11}]
     assert [g["key"] for g in GOALS] == [e.split(":")[1] for e in agent.last_trace["events"] if e.startswith("goal_start:")]
 
 
@@ -783,3 +787,14 @@ class TestNotCurrentInRxNorm:
                                                   "indication": "PH1", "reasoning": ""}], [])
 
         assert "registry_note" not in kept[0]
+
+
+def test_step1_disease_context_reaches_every_goal_and_the_summary(scripted):
+    builder, agent, _, up_calls = scripted(full_script())
+    out = builder.build(PATIENT)
+    # The summary carries the context with its source, before the tier lines.
+    summary = out.report_markdown.split("## Tier 1")[0]
+    assert "Gene and disease context (UniProt): Diseases (UniProt, involvement in disease): Hyperoxaluria, primary, 1 (HP1, MIM 259900)" in summary
+    assert "Source: https://www.uniprot.org/uniprotkb/P21549/entry" in summary
+    # The step-1 call is recorded in the trace like the VEP call.
+    assert [c["tool"] for c in agent.last_trace["tool_calls"] if c["origin"] == "step1"] == ["query_ensembl", "query_uniprot"]
