@@ -61,7 +61,11 @@ GOALS = [
         "instruction": (
             "List the targeted therapies that are established for this patient's condition: approved or "
             "guideline-supported treatments directed at the gene, its protein, the pathway or the disease "
-            "mechanism, and for each say whether this patient's variant qualifies. Start from the disease "
+            "mechanism, and for each say whether this patient's variant qualifies. This section is for "
+            "treatments aimed at the molecular defect. A drug that treats a symptom (pain, seizures, "
+            "spasticity, sleep, behaviour), a rehabilitation or device measure, and anything a source calls "
+            "investigational or reports from a single case all belong to other sections, not here: leave them "
+            "out and the later sections will record them. Start from the disease "
             "chapter, confirm each candidate's indication and variant restrictions in its label, and use "
             "PubMed for a therapy the chapter does not name or that is approved outside the United States. "
             "The patient block's disease context lists the diseases this gene causes and the disease annotated "
@@ -71,7 +75,7 @@ GOALS = [
         ),
         "fields": {
             "therapy": "generic name",
-            "status": "approved | guideline-supported | investigational",
+            "status": "approved | guideline-supported",
             "indication": "the indication as the source states it",
             "applies_to_patient": "yes | no | conditional: <'If <missing information or finding>, then <action>; otherwise <alternative>'>",
         },
@@ -102,7 +106,12 @@ GOALS = [
             "no chapter for the gene, search chapters by disease name instead: call search_genereviews with "
             "title set to a disease name from the patient block's disease context, or to an overview chapter "
             "('epilepsy overview', 'ataxia overview'); and search PubMed for that disease name with "
-            "'management' or 'treatment'. A review's sentence on supportive care or on agents to avoid is a "
+            "'management' or 'treatment'. If no source describes care for this disease by name, a chapter for "
+            "the class of disease the patient has (developmental and epileptic encephalopathy, hereditary "
+            "ataxia, hereditary sensory neuropathy) is an acceptable source for standard care that applies to "
+            "the patient's findings: quote it, and say in the reasoning that the chapter covers a related "
+            "disorder and which of the patient's findings the measure addresses. Symptom-directed drugs and "
+            "rehabilitation measures belong here rather than in the targeted-therapy section. A review's sentence on supportive care or on agents to avoid is a "
             "valid source, and the disease context's own description of the disease is the reason it applies."
         ),
         "fields": {
@@ -164,7 +173,7 @@ GOALS = [
             "mechanism": "how it acts on the protein or pathway, and the direction",
             "human_precedent": "yes | no",
             "rationale": "why it fits this variant's effect, as the sources state it",
-            "outcome_measure": "the objective, age-appropriate metric a source uses for this compound's safety or efficacy, as stated, or 'none stated'",
+            "outcome_measure": "an objective, age-appropriate metric that could be measured in this patient, as a source states it; a readout from an unrelated model or disease (tumour growth in a xenograft, say) is not one, so write 'none stated' instead",
         },
         "label": "compound",
         "claim": "{compound} ({mechanism}) is a candidate for this variant; human precedent: {human_precedent}; {rationale}",
@@ -190,7 +199,7 @@ GOALS = [
             "strategy": "splice correction | exon skipping | transcript knockdown | gene replacement | other: <name>",
             "verdict": "eligible | likely eligible | unlikely eligible | not eligible | unable to assess",
             "basis": "the criterion that decides the verdict, as the source states it",
-            "outcome_measure": "the readout a source names for judging this strategy's effect (transcript, protein or clinical), as stated, or 'none stated'",
+            "outcome_measure": "the readout a source names for judging this strategy's effect in this patient (transcript, protein or clinical), as stated; a readout from an unrelated model or disease is not one, so write 'none stated' instead",
         },
         "label": "strategy",
         "claim": "{strategy} is {verdict} for this variant because {basis}",
@@ -252,6 +261,27 @@ EVALUATOR_INSTRUCTION = (
 # and is given to us, so what it does not say is checkable (patient 6 report,
 # v5: a trial record's eligibility rested on "The patient is already on
 # Lumasiran", which the record nowhere states, and the evaluator accepted it).
+# An attribute the context gives in another form: the first challenge run
+# printed "Not stated in the patient record: age" for a patient the record
+# opens by calling three years old (2026-12-31).
+# Only wording, never derivation: a creatinine is not an eGFR, and in a child
+# the estimate also needs height, so a measurement the record does not give
+# stays missing.
+CONTEXT_EQUIVALENTS = {
+    "age": r"\b\d+[\s-]*(?:year|month|week|day)s?[\s-]*old\b|\baged?\s+\d+",
+    "weight": r"\b\d+\s*(?:kg|kilograms?|lb|pounds?)\b|\bweight\b",
+}
+
+
+def stated_in_context(item: str, context: str) -> bool:
+    """True if the patient record gives this attribute, in any form."""
+    low = item.strip().lower()
+    if low and low in (context or "").lower():
+        return True
+    pattern = CONTEXT_EQUIVALENTS.get(low)
+    return bool(pattern and re.search(pattern, context or "", re.I))
+
+
 PATIENT_FACT_PATTERNS = [
     # One word, not the rest of the sentence: the match is case-insensitive,
     # so a second word would take "and" as part of the name.
@@ -862,7 +892,7 @@ class ReportBuilder:
             for pattern in PATIENT_FACT_PATTERNS:
                 for found in re.findall(pattern, text, re.I):
                     item = found.strip(" .,;")
-                    if item and item.lower() not in context:
+                    if item and not stated_in_context(item, context):
                         unstated.append(item)
             if unstated:
                 label = r.get(goal["label"])
@@ -1120,4 +1150,42 @@ class ReportBuilder:
                         needed.append(measure)
         if needed:
             lines.append("What would change a decision: " + "; ".join(needed) + ".")
+        steps = ReportBuilder._next_steps(filled, needed)
+        if steps:
+            lines.append("")
+            lines.append("Next steps for this patient:")
+            lines.extend(f"{i}. {s}" for i, s in enumerate(steps, 1))
         return "\n".join(lines)
+
+    @staticmethod
+    def _next_steps(filled: dict[str, list[dict]], needed: list[str]) -> list[str]:
+        """What a clinician can do now, assembled from the records already in
+        the report: nothing is claimed here that a section does not state.
+        Clinical utility is scored on whether the report translates into
+        patient-specific next steps, and the records hold them (challenge
+        scoring criteria, read 2026-12-30)."""
+        steps: list[str] = []
+        start = [str(r.get("therapy")) for r in filled.get("Existing Targeted Therapies", [])
+                 if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
+        care = [str(r.get("agent")) for r in filled.get("Supportive Management", [])
+                if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
+        avoid = [str(r.get("agent")) for r in filled.get("Contraindications & Precautions", [])]
+        trials = [str(r.get("nct_id")) for r in filled.get("Clinical Trial Eligibility", [])
+                  if not str(r.get("eligibility", "")).lower().startswith("likely ineligible")]
+        if start:
+            steps.append("Consider starting, if not already in place: " + ", ".join(start) + ".")
+        if care:
+            steps.append("Supportive care to put in place or review: " + ", ".join(care) + ".")
+        if avoid:
+            steps.append("Avoid or use with caution: " + ", ".join(avoid) + ".")
+        if needed:
+            steps.append("Obtain, to settle a conditional action above: " + "; ".join(needed) + ".")
+        if trials:
+            steps.append("Screen against the full criteria and contact the site: " + ", ".join(trials) + ".")
+        hypothesised = [str(r.get("strategy")) for r in filled.get("Bespoke Therapies", [])
+                        if str(r.get("verdict", "")).strip().lower() in ("eligible", "likely eligible")]
+        hypothesised += [str(r.get("compound")) for r in filled.get("Drug Repurposing", [])]
+        if hypothesised:
+            steps.append("Discuss with a translational centre, before any use in this patient: "
+                         + ", ".join(hypothesised) + ".")
+        return steps

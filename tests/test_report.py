@@ -886,3 +886,71 @@ class TestQuoteThatDescribesTheDocument:
         out = builder.build(PATIENT)
         assert "speech therapy" not in out.report_markdown
         assert "record_dropped:quote_describes_the_document:speech therapy" in agent.last_trace["events"]
+
+
+class TestNextSteps:
+    """Clinical utility is scored on whether the report turns into steps a
+    clinician can take; the records already hold them, so the summary
+    assembles them by code and claims nothing new."""
+
+    def test_each_kind_of_record_becomes_a_step(self):
+        filled = {
+            "Existing Targeted Therapies": [{"therapy": "lumasiran", "applies_to_patient": "yes"},
+                                            {"therapy": "nedosiran", "applies_to_patient": "conditional: if eGFR is 30 or above"}],
+            "Supportive Management": [{"agent": "hydration", "applies_to_patient": "yes"}],
+            "Contraindications & Precautions": [{"agent": "loop diuretics", "applies_to_patient": "yes"}],
+            "Clinical Trial Eligibility": [{"nct_id": "NCT00000001", "eligibility": "likely eligible"},
+                                           {"nct_id": "NCT00000002", "eligibility": "likely ineligible: age"}],
+            "Bespoke Therapies": [{"strategy": "exon skipping", "verdict": "likely eligible"},
+                                  {"strategy": "gene replacement", "verdict": "not eligible"}],
+            "Drug Repurposing": [{"compound": "compound-x"}],
+        }
+        steps = ReportBuilder._next_steps(filled, ["an eGFR measurement"])
+        joined = " | ".join(steps)
+        assert "Consider starting, if not already in place: lumasiran." in joined
+        assert "nedosiran" not in joined                      # conditional, not a step to start
+        assert "Supportive care to put in place or review: hydration." in joined
+        assert "Avoid or use with caution: loop diuretics." in joined
+        assert "Obtain, to settle a conditional action above: an eGFR measurement." in joined
+        assert "NCT00000001" in joined and "NCT00000002" not in joined
+        assert "exon skipping, compound-x" in joined and "gene replacement" not in joined
+
+    def test_no_records_means_no_next_steps_block(self):
+        assert ReportBuilder._next_steps({}, []) == []
+
+    def test_the_block_is_rendered_in_the_summary(self, scripted):
+        builder, agent, _, _ = scripted(full_script())
+        md = builder.build(PATIENT).report_markdown
+        summary = md.split("## Tier 1")[0]
+        assert "Next steps for this patient:" in summary
+        assert "1. Consider starting, if not already in place: lumasiran." in summary
+
+
+class TestAttributeStatedInAnotherForm:
+    """"Not stated in the patient record: age" was printed for a patient the
+    record opens by calling three years old (first challenge run)."""
+
+    @pytest.mark.parametrize("item,context", [
+        ("age", "A 3-year-old male presented with seizure onset"),
+        ("age", "18-month-old female with Baker Gordon Syndrome"),
+        ("age", "The individual is a 14 year old male"),
+        ("weight", "weight 12 kg, poor caloric intake"),
+    ])
+    def test_an_attribute_the_context_gives_in_another_form_is_not_missing(self, item, context):
+        assert report_module.stated_in_context(item, context)
+
+    @pytest.mark.parametrize("item,context", [
+        ("age", "recurrent nephrocalcinosis and chronic kidney disease"),
+        ("eGFR", "chronic kidney disease, creatinine 1.8"),   # a creatinine is not an eGFR
+        ("eGFR", "progressive muscle weakness"),
+    ])
+    def test_an_attribute_the_context_does_not_give_is_missing(self, item, context):
+        assert not report_module.stated_in_context(item, context)
+
+
+def test_tier1_status_no_longer_allows_investigational():
+    """A single case report put "visual stimulation therapy (investigational)"
+    under Existing Targeted Therapies (second challenge run)."""
+    goal1 = next(g for g in GOALS if g["key"] == "goal1_existing_targeted")
+    assert "investigational" not in goal1["fields"]["status"]
+    assert "treats a symptom" in goal1["instruction"]
