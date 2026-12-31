@@ -363,9 +363,13 @@ def test_trial_record_from_a_search_summary_is_reminded_then_dropped(scripted):
     assert "fetch_reminder:goal3_trials:NCT00000001" in events
     assert "record_dropped:not_fetched:NCT00000001" in events
     assert "**NCT00000001**" not in md
-    notice = next(m["content"] for m in agent.last_trace["messages"] if m["role"] == "system" and "rest on a search summary" in m["content"])
-    assert 'Call search_clinical_trials once per item with nct_id set to the identifier' in notice
-    assert '{"nct_id": "NCT00000001"}' in notice
+    # The harness fetched the trial itself and handed back its text; the
+    # record still quoted the title, which the summary already carried, so
+    # the eligibility judgement still rested on the summary.
+    harness = [c for c in agent.last_trace["tool_calls"] if c["origin"] == "goal3_trials_harness_fetch"]
+    assert harness and harness[0]["arguments"] == {"nct_id": "NCT00000001"}
+    notice = next(m["content"] for m in agent.last_trace["messages"] if m["role"] == "system" and "rested on a search summary" in m["content"])
+    assert "the harness has fetched each item by its nct_id" in notice
 
 
 def test_trial_record_is_kept_when_the_trial_was_fetched_by_id(scripted):
@@ -798,3 +802,87 @@ def test_step1_disease_context_reaches_every_goal_and_the_summary(scripted):
     assert "Source: https://www.uniprot.org/uniprotkb/P21549/entry" in summary
     # The step-1 call is recorded in the trace like the VEP call.
     assert [c["tool"] for c in agent.last_trace["tool_calls"] if c["origin"] == "step1"] == ["query_ensembl", "query_uniprot"]
+
+
+class TestHarnessFetchesTheItemItself:
+    """A trial judged from a search summary: the harness fetches it by id and
+    hands back the criteria, rather than asking the model to call again
+    (second challenge run, 2026-12-31: the model was told the exact call and
+    searched by name instead, so two real recruiting trials were dropped)."""
+
+    def test_the_harness_fetches_and_a_record_quoting_the_criteria_is_kept(self, scripted, monkeypatch):
+        search_text = "Found 1 trial.\nNCT ID: NCT00000001\nTitle: A study of X in PH1\nStatus: RECRUITING"
+        fetch_text = ("NCT ID: NCT00000001\nTitle: A study of X in PH1\nStatus: RECRUITING\n"
+                      "Eligibility criteria:\nInclusion Criteria\n* Age 2 years and older")
+
+        class _Trials(BaseTool):
+            def schema(self):
+                return {"type": "function", "function": {"name": "search_clinical_trials", "description": "t",
+                        "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "nct_id": {"type": "string"}}, "required": []}}}
+
+            def execute(self, **kwargs):
+                text = fetch_text if kwargs.get("nct_id") else search_text
+                return text, [EvidenceRecord(url=TRIAL_URL)]
+
+        from_summary = record(nct_id="NCT00000001", title="A study of X in PH1", status="RECRUITING",
+                              eligibility="likely eligible", source_url=TRIAL_URL,
+                              quote="Title: A study of X in PH1", reasoning="")
+        with_criteria = record(nct_id="NCT00000001", title="A study of X in PH1", status="RECRUITING",
+                               eligibility="likely eligible", source_url=TRIAL_URL,
+                               quote="* Age 2 years and older", reasoning="")
+        builder, agent, _, _ = scripted([
+            call("search_fda_labels", drug="lumasiran"), say("[]"), say("[]"),
+            call("search_genereviews"), say("[]"), say("[]"),
+            call("search_clinical_trials", query="AGXT"), say(from_summary),
+            say(with_criteria), SUPPORTED,
+            call("query_pharos"), say("[]"), say("[]"),
+            call("n1c_aso_guidelines"), say("[]"), say("[]"),
+        ])
+        agent.tools["search_clinical_trials"] = _Trials()
+
+        md = builder.build(PATIENT).report_markdown
+
+        assert "**NCT00000001**" in md
+        harness = [c for c in agent.last_trace["tool_calls"] if c["origin"] == "goal3_trials_harness_fetch"]
+        assert harness and harness[0]["arguments"] == {"nct_id": "NCT00000001"}
+        assert "fetch_reminder:goal3_trials:NCT00000001" in agent.last_trace["events"]
+        assert "record_dropped:not_fetched:NCT00000001" not in agent.last_trace["events"]
+
+
+class TestQuoteThatDescribesTheDocument:
+    """"Review management of hereditary ataxia" is in an overview's contents
+    list, so it passes the verbatim check, and it was quoted for three
+    different records in one report (second challenge run, 2026-12-31)."""
+
+    @pytest.mark.parametrize("quote", [
+        "Review management of hereditary ataxia",
+        "3. Review management of hereditary ataxia.",
+        "The purpose of this overview is to describe the clinical characteristics",
+        "This chapter describes the management of the condition",
+    ])
+    def test_a_document_describing_quote_is_dropped(self, quote):
+        assert ReportBuilder.DOCUMENT_QUOTE.search(quote)
+
+    @pytest.mark.parametrize("quote", [
+        "Pregabalin, carbamazepine, gabapentin, or amitriptyline for shooting pains",
+        "Agents/circumstances to avoid: ill-fitting shoes",
+        "Supportive care to improve quality of life, maximize function, and reduce complications is recommended.",
+    ])
+    def test_a_quote_about_the_care_is_kept(self, quote):
+        assert not ReportBuilder.DOCUMENT_QUOTE.search(quote)
+
+    def test_the_record_is_dropped_with_a_reason_in_the_trace(self, scripted):
+        heading_quote = record(agent="speech therapy", kind="supportive", purpose="dysarthria",
+                               applies_to_patient="yes", source_url=CHAPTER_URL,
+                               quote="Review management of hereditary ataxia", reasoning="")
+        script = [
+            call("search_genereviews", nbk="NBK1283"), call("search_fda_labels", drug="lumasiran"), say(LUMASIRAN), SUPPORTED,
+            call("search_genereviews", nbk="NBK1283"), say(heading_quote),
+            call("search_clinical_trials", query="AGXT"), say("[]"),
+            call("query_pharos"), say("[]"),
+            call("n1c_aso_guidelines"), call("query_uniprot"), say("[]"),
+        ]
+        builder, agent, _, _ = scripted(script)
+        out = builder.build(PATIENT)
+        assert "speech therapy" not in out.report_markdown
+        assert "record_dropped:quote_describes_the_document:speech therapy" in agent.last_trace["events"]
