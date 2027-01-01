@@ -35,8 +35,6 @@ from .variant_validation import validate_variant
 logger = logging.getLogger(__name__)
 
 MAX_RECORDS_PER_GOAL = 6
-# Items the harness will fetch itself when records rest on a search summary.
-MAX_HARNESS_FETCHES = 6
 GOAL_MAX_NEW_TOKENS = 4096  # a JSON array of six records with quotes outgrows the 2048 default (second live report)
 
 # The template's sections, in the required order. A goal fills one or two
@@ -61,11 +59,7 @@ GOALS = [
         "instruction": (
             "List the targeted therapies that are established for this patient's condition: approved or "
             "guideline-supported treatments directed at the gene, its protein, the pathway or the disease "
-            "mechanism, and for each say whether this patient's variant qualifies. This section is for "
-            "treatments aimed at the molecular defect. A drug that treats a symptom (pain, seizures, "
-            "spasticity, sleep, behaviour), a rehabilitation or device measure, and anything a source calls "
-            "investigational or reports from a single case all belong to other sections, not here: leave them "
-            "out and the later sections will record them. Start from the disease "
+            "mechanism, and for each say whether this patient's variant qualifies. Start from the disease "
             "chapter, confirm each candidate's indication and variant restrictions in its label, and use "
             "PubMed for a therapy the chapter does not name or that is approved outside the United States. "
             "The patient block's disease context lists the diseases this gene causes and the disease annotated "
@@ -75,7 +69,7 @@ GOALS = [
         ),
         "fields": {
             "therapy": "generic name",
-            "status": "approved | guideline-supported",
+            "status": "approved | guideline-supported | investigational",
             "indication": "the indication as the source states it",
             "applies_to_patient": "yes | no | conditional: <'If <missing information or finding>, then <action>; otherwise <alternative>'>",
         },
@@ -99,19 +93,11 @@ GOALS = [
             "symptom control) are supportive records, and its 'Agents/circumstances to avoid' sentences are "
             "avoid records. If the clinical context names medications the patient takes, fetch each one's "
             "label and record any interaction or warning that the disease or an established therapy makes "
-            "relevant. When the gene causes more than one disorder and the patient block's disease context "
-            "points to one of them, a therapy established for the other disorder that a source says is harmful "
-            "in, or predicted to worsen, the patient's disorder is an 'avoid' record, with that source's "
-            "sentence as its quote. One record per agent or procedure, with kind 'supportive' or 'avoid'. If GeneReviews has "
+            "relevant. One record per agent or procedure, with kind 'supportive' or 'avoid'. If GeneReviews has "
             "no chapter for the gene, search chapters by disease name instead: call search_genereviews with "
             "title set to a disease name from the patient block's disease context, or to an overview chapter "
             "('epilepsy overview', 'ataxia overview'); and search PubMed for that disease name with "
-            "'management' or 'treatment'. If no source describes care for this disease by name, a chapter for "
-            "the class of disease the patient has (developmental and epileptic encephalopathy, hereditary "
-            "ataxia, hereditary sensory neuropathy) is an acceptable source for standard care that applies to "
-            "the patient's findings: quote it, and say in the reasoning that the chapter covers a related "
-            "disorder and which of the patient's findings the measure addresses. Symptom-directed drugs and "
-            "rehabilitation measures belong here rather than in the targeted-therapy section. A review's sentence on supportive care or on agents to avoid is a "
+            "'management' or 'treatment'. A review's sentence on supportive care or on agents to avoid is a "
             "valid source, and the disease context's own description of the disease is the reason it applies."
         ),
         "fields": {
@@ -173,7 +159,7 @@ GOALS = [
             "mechanism": "how it acts on the protein or pathway, and the direction",
             "human_precedent": "yes | no",
             "rationale": "why it fits this variant's effect, as the sources state it",
-            "outcome_measure": "an objective, age-appropriate metric that could be measured in this patient, as a source states it; a readout from an unrelated model or disease (tumour growth in a xenograft, say) is not one, so write 'none stated' instead",
+            "outcome_measure": "the objective, age-appropriate metric a source uses for this compound's safety or efficacy, as stated, or 'none stated'",
         },
         "label": "compound",
         "claim": "{compound} ({mechanism}) is a candidate for this variant; human precedent: {human_precedent}; {rationale}",
@@ -199,7 +185,7 @@ GOALS = [
             "strategy": "splice correction | exon skipping | transcript knockdown | gene replacement | other: <name>",
             "verdict": "eligible | likely eligible | unlikely eligible | not eligible | unable to assess",
             "basis": "the criterion that decides the verdict, as the source states it",
-            "outcome_measure": "the readout a source names for judging this strategy's effect in this patient (transcript, protein or clinical), as stated; a readout from an unrelated model or disease is not one, so write 'none stated' instead",
+            "outcome_measure": "the readout a source names for judging this strategy's effect (transcript, protein or clinical), as stated, or 'none stated'",
         },
         "label": "strategy",
         "claim": "{strategy} is {verdict} for this variant because {basis}",
@@ -241,11 +227,6 @@ NOT_ASSESSED = "Not yet assessed in this version."
 # cited for a specific measure it never names; a rat base-editing study
 # of a point mutation, cited for "likely eligible" on a duplication). The
 # instruction now names those cases.
-# The clause telling the evaluator to reject a heading or a line describing
-# the document was added and reverted on 2026-12-31: the mechanical check in
-# DOCUMENT_QUOTE already drops those records before the evaluator sees them,
-# and the clause made the evaluator stricter on everything else, rejecting a
-# precaution and a bespoke strategy that the previous run had accepted.
 EVALUATOR_INSTRUCTION = (
     "You judge whether a quoted sentence from a source supports a claim. Reply SUPPORTED only if every "
     "part of the claim is stated by the quote, or follows from the quote by the reasoning given. Reply "
@@ -264,27 +245,6 @@ EVALUATOR_INSTRUCTION = (
 # and is given to us, so what it does not say is checkable (patient 6 report,
 # v5: a trial record's eligibility rested on "The patient is already on
 # Lumasiran", which the record nowhere states, and the evaluator accepted it).
-# An attribute the context gives in another form: the first challenge run
-# printed "Not stated in the patient record: age" for a patient the record
-# opens by calling three years old (2026-12-31).
-# Only wording, never derivation: a creatinine is not an eGFR, and in a child
-# the estimate also needs height, so a measurement the record does not give
-# stays missing.
-CONTEXT_EQUIVALENTS = {
-    "age": r"\b\d+[\s-]*(?:year|month|week|day)s?[\s-]*old\b|\baged?\s+\d+",
-    "weight": r"\b\d+\s*(?:kg|kilograms?|lb|pounds?)\b|\bweight\b",
-}
-
-
-def stated_in_context(item: str, context: str) -> bool:
-    """True if the patient record gives this attribute, in any form."""
-    low = item.strip().lower()
-    if low and low in (context or "").lower():
-        return True
-    pattern = CONTEXT_EQUIVALENTS.get(low)
-    return bool(pattern and re.search(pattern, context or "", re.I))
-
-
 PATIENT_FACT_PATTERNS = [
     # One word, not the rest of the sentence: the match is case-insensitive,
     # so a second word would take "and" as part of the name.
@@ -511,33 +471,7 @@ class ReportBuilder:
             # reminder naming the uncalled tools; the model decides.
             called = {c["tool"] for c in self.agent.last_trace["tool_calls"][calls_before:]}
             uncalled = [t.name for t in tools if t.name not in called and t.name != "genetics_reference"]
-            listed = self._unopened_chapters(calls_before)
-            if listed:
-                # The same move as the trial fetch: the accessions are on the
-                # screen, so the harness opens them. In the third challenge
-                # run a goal searched by title three times, got lists back,
-                # never called again with an accession, and then answered from
-                # memory; all three records were dropped as unsourced.
-                self.agent.last_trace["events"].append(f"chapter_fetch:{goal['key']}:{','.join(listed)}")
-                fetched = []
-                tool = self.agent.tools.get("search_genereviews")
-                for nbk in listed[:MAX_HARNESS_FETCHES]:
-                    try:
-                        text_i, _ = self.agent._call_tool(tool, "search_genereviews", {"nbk": nbk, "section": "management"},
-                                                          f"{goal['key']}_harness_fetch")
-                    except Exception as e:
-                        logger.warning(f"Harness fetch of {nbk} failed: {e}")
-                        continue
-                    fetched.append(text_i)
-                if fetched:
-                    text, _ = self.agent.converse(
-                        system_prompt + "\n\n## Harness notice\nYour previous reply for this section was [] after a search "
-                        "returned a list of chapters that was never opened, so the harness has opened them. Quote from the "
-                        "text below, or reply [] if it gives nothing for this section.\n\n" + "\n\n".join(fetched),
-                        f"Build the section: {sections}.", tools, kind=goal["key"] + "_after_chapter_fetch",
-                        require_evidence=False, max_new_tokens=GOAL_MAX_NEW_TOKENS, stop_on_repetition=False)
-                    records = self._parse_records(text) or []
-            if records == [] and uncalled:
+            if uncalled:
                 self.agent.last_trace["events"].append(f"empty_section_reminder:{goal['key']}:{','.join(uncalled)}")
                 text, _ = self.agent.converse(
                     system_prompt + "\n\n## Harness notice\nYour previous reply for this section was [] before these tools were "
@@ -563,24 +497,6 @@ class ReportBuilder:
         records = self._remind_to_fetch(goal, records, system_prompt, sections, tools, calls_before)
         return records[:MAX_RECORDS_PER_GOAL]
 
-    CHAPTER_LIST = re.compile(r"^GeneReviews chapters (?:indexed to|whose title contains)", re.M)
-
-    def _unopened_chapters(self, calls_before: int) -> list[str]:
-        """Accessions a GeneReviews call listed in this goal and no later call
-        opened. A list carries no text and no evidence, so a section that
-        stops there has nothing to quote."""
-        listed, opened = [], set()
-        for c in self.agent.last_trace["tool_calls"][calls_before:]:
-            if c.get("tool") != "search_genereviews":
-                continue
-            nbk = str((c.get("arguments") or {}).get("nbk") or "").strip().upper()
-            if nbk:
-                opened.add(nbk)
-                continue
-            if self.CHAPTER_LIST.search(c.get("summary", "") or ""):
-                listed += re.findall(r"^- (NBK\d+):", c.get("summary", ""), re.M)
-        return [n for n in dict.fromkeys(listed) if n not in opened]
-
     def _unfetched(self, goal: dict, records: list[dict], calls_before: int) -> list[str]:
         """Record ids the goal never fetched by id, for a goal that requires it."""
         req = goal.get("requires_fetch")
@@ -599,64 +515,19 @@ class ReportBuilder:
         req = goal["requires_fetch"]
         tool_name = req.get("tool") or next((t.name for t in tools), "")
         self.agent.last_trace["events"].append(f"fetch_reminder:{goal['key']}:{','.join(missing)}")
-        # The harness fetches the items itself rather than asking the model to.
-        # Being told the exact call worked in the first challenge run and not
-        # in the second, which dropped two real recruiting trials that the
-        # model had found (2026-12-31); the identifiers are known, so the
-        # fetch is mechanical and the model keeps only the judgement.
-        tool = next((x for x in tools if x.name == tool_name), None)
-        # What the goal had seen before the fetch: a quote found only here
-        # still rests on the summary, whatever the model says next.
-        before_texts = [c.get("summary", "") for c in self.agent.last_trace["tool_calls"][calls_before:]]
-        fetched_by_id: dict[str, str] = {}
-        fetched = []
-        for ident in missing[:MAX_HARNESS_FETCHES]:
-            if tool is None:
-                break
-            try:
-                summary, _ = self.agent._call_tool(tool, tool_name, {req["argument"]: ident}, f"{goal['key']}_harness_fetch")
-            except Exception as e:
-                logger.warning(f"Harness fetch of {ident} failed: {e}")
-                continue
-            fetched_by_id[ident.upper()] = summary
-            fetched.append(f"{ident}:\n{summary}")
-        if fetched:
-            notice = ("\n\n## Harness notice\nThese records rested on a search summary, so the harness has fetched each "
-                      f"item by its {req['argument']}. Judge each against the text below and quote from it; a record whose "
-                      "item is not in this text or in an earlier result of this section is discarded.\n\n"
-                      + "\n\n".join(fetched))
-        else:
-            notice = ("\n\n## Harness notice\nThese records rest on a search summary, not on the record itself: "
-                      f"{', '.join(missing)}. Call {tool_name} once per item with {req['argument']} set to the identifier "
-                      f"(for example {{\"{req['argument']}\": \"{missing[0]}\"}}), read the criteria it returns, and judge each "
-                      "against them. Then reply with the records; a record whose item was not fetched this way is discarded.")
+        # Name the call to make, as the None reminder does, and give the goal
+        # its own turns to make them: the fourth live report (2026-10-26) got
+        # one turn, answered from the summaries again, and lost four trials.
         text, _ = self.agent.converse(
-            system_prompt + notice,
+            system_prompt + "\n\n## Harness notice\nThese records rest on a search summary, not on the record itself: "
+            f"{', '.join(missing)}. Call {tool_name} once per item with {req['argument']} set to the identifier "
+            f"(for example {{\"{req['argument']}\": \"{missing[0]}\"}}), read the criteria it returns, and judge each "
+            "against them. Then reply with the records; a record whose item was not fetched this way is discarded.",
             f"Build the section: {sections}.", tools, kind=goal["key"] + "_after_fetch_reminder",
             require_evidence=False, max_new_tokens=GOAL_MAX_NEW_TOKENS, stop_on_repetition=False,
             max_turns=len(missing) + 2,
         )
-        new_records = self._parse_records(text) or records
-        if not fetched_by_id:
-            return new_records
-        # The item was fetched for the model, so the quote must come from that
-        # text and not from the summary it already had: a quote in both (the
-        # trial's title, say) leaves the eligibility judgement resting on the
-        # summary again.
-        kept = []
-        for r in new_records:
-            ident = str(r.get(req["field"]) or "").strip().upper()
-            body = fetched_by_id.get(ident)
-            quote = str(r.get("quote") or "")
-            if body is not None:
-                in_fetched = self._fragments_in_text(quote, body)
-                in_summary = any(self._fragments_in_text(quote, s) for s in before_texts)
-                if not in_fetched or in_summary:
-                    self.agent.last_trace["events"].append(f"record_dropped:not_fetched:{ident}")
-                    logger.warning(f"Record {ident!r}: the quote is not from the fetched record; dropped")
-                    continue
-            kept.append(r)
-        return kept
+        return self._parse_records(text) or records
 
     @staticmethod
     def _parse_records(text: str) -> list[dict] | None:
@@ -703,17 +574,6 @@ class ReportBuilder:
             return False
         hay = _norm(text)
         return all(_norm(f).rstrip(".,;: ") in hay for f in frags)
-
-    # A quote that describes the document rather than the care: "Review
-    # management of hereditary ataxia" was quoted for speech therapy, for
-    # baclofen and for avoiding sedatives in one report, and passed the
-    # verbatim check because the overview's own contents list contains it
-    # (second challenge run, 2026-12-31).
-    DOCUMENT_QUOTE = re.compile(
-        r"^(?:\d+\.?\s*)?(?:briefly\s+)?(?:review|describe|discuss|summari[sz]e|outline|provide|present)\b"
-        r"|^the (?:purpose|goal|aim|objective) of this\b"
-        r"|^this (?:overview|chapter|review|article|study|report|document)\b",
-        re.I)
 
     # A heading is only passed on when it says what the list under it is for.
     # Without this a nearby colon could lend a quote context the source does
@@ -762,10 +622,6 @@ class ReportBuilder:
             # Prefer the call whose URL the record cites; otherwise any call in this goal.
             cited = [c for c in goal_calls if url in c.get("evidence_urls", [])]
             others = [c for c in goal_calls if c not in cited]
-            if self.DOCUMENT_QUOTE.search(quote.strip()):
-                self.agent.last_trace["events"].append(f"record_dropped:quote_describes_the_document:{label}")
-                logger.warning(f"Record {label!r}: the quote describes what the document covers, not the care: {quote[:80]!r}")
-                continue
             match = next((c for c in cited + others if self._fragments_in_text(quote, c.get("summary", ""))), None)
             if match is None:
                 self.agent.last_trace["events"].append(f"record_dropped:quote_not_in_source:{label}")
@@ -856,11 +712,6 @@ class ReportBuilder:
                 "record_unverified:" + ",".join(f"{n}:{c}" for n, _k, c, _t in claims[:2]))
         return records
 
-    # The evaluator objecting that the patient record leaves a criterion open.
-    UNSETTLED = re.compile(r"patient record does not (?:state|confirm|specify|mention|indicate)"
-                           r"|not stated in the patient record"
-                           r"|does not (?:confirm|specify) whether", re.I)
-
     def _evaluate(self, goal: dict, records: list[dict]) -> list[dict]:
         """A second model call per record, thinking off: does the quoted
         sentence, with the reasoning given if any, support the claim? NOT
@@ -892,16 +743,6 @@ class ReportBuilder:
                 continue
             self.agent._record_turn(f"{goal['key']}_evaluator", 0, verdict)
             supported = verdict.text.strip().upper().startswith("SUPPORTED")
-            if not supported and "eligibility" in goal["fields"] and self.UNSETTLED.search(verdict.text):
-                # The objection is that the patient record does not settle a
-                # criterion, which is what a conditional eligibility is for;
-                # dropping the record loses a real trial instead (the fourth
-                # challenge run lost one over unstated English fluency).
-                reason = verdict.text.split("\n", 1)[-1].strip().rstrip(".")
-                r["eligibility"] = (f"conditional: {reason}" if reason else "conditional: a criterion the patient record does not settle")
-                self.agent.last_trace["events"].append(f"record_made_conditional_by_evaluator:{label}")
-                kept.append(r)
-                continue
             r["evaluator"] = verdict.text.strip()[:300]
             self.agent.last_trace["events"].append(f"record_verdict:{label}:{'SUPPORTED' if supported else 'NOT_SUPPORTED'}")
             if supported:
@@ -954,7 +795,7 @@ class ReportBuilder:
             for pattern in PATIENT_FACT_PATTERNS:
                 for found in re.findall(pattern, text, re.I):
                     item = found.strip(" .,;")
-                    if item and not stated_in_context(item, context):
+                    if item and item.lower() not in context:
                         unstated.append(item)
             if unstated:
                 label = r.get(goal["label"])
@@ -1212,42 +1053,4 @@ class ReportBuilder:
                         needed.append(measure)
         if needed:
             lines.append("What would change a decision: " + "; ".join(needed) + ".")
-        steps = ReportBuilder._next_steps(filled, needed)
-        if steps:
-            lines.append("")
-            lines.append("Next steps for this patient:")
-            lines.extend(f"{i}. {s}" for i, s in enumerate(steps, 1))
         return "\n".join(lines)
-
-    @staticmethod
-    def _next_steps(filled: dict[str, list[dict]], needed: list[str]) -> list[str]:
-        """What a clinician can do now, assembled from the records already in
-        the report: nothing is claimed here that a section does not state.
-        Clinical utility is scored on whether the report translates into
-        patient-specific next steps, and the records hold them (challenge
-        scoring criteria, read 2026-12-30)."""
-        steps: list[str] = []
-        start = [str(r.get("therapy")) for r in filled.get("Existing Targeted Therapies", [])
-                 if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
-        care = [str(r.get("agent")) for r in filled.get("Supportive Management", [])
-                if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
-        avoid = [str(r.get("agent")) for r in filled.get("Contraindications & Precautions", [])]
-        trials = [str(r.get("nct_id")) for r in filled.get("Clinical Trial Eligibility", [])
-                  if not str(r.get("eligibility", "")).lower().startswith("likely ineligible")]
-        if start:
-            steps.append("Consider starting, if not already in place: " + ", ".join(start) + ".")
-        if care:
-            steps.append("Supportive care to put in place or review: " + ", ".join(care) + ".")
-        if avoid:
-            steps.append("Avoid or use with caution: " + ", ".join(avoid) + ".")
-        if needed:
-            steps.append("Obtain, to settle a conditional action above: " + "; ".join(needed) + ".")
-        if trials:
-            steps.append("Screen against the full criteria and contact the site: " + ", ".join(trials) + ".")
-        hypothesised = [str(r.get("strategy")) for r in filled.get("Bespoke Therapies", [])
-                        if str(r.get("verdict", "")).strip().lower() in ("eligible", "likely eligible")]
-        hypothesised += [str(r.get("compound")) for r in filled.get("Drug Repurposing", [])]
-        if hypothesised:
-            steps.append("Discuss with a translational centre, before any use in this patient: "
-                         + ", ".join(hypothesised) + ".")
-        return steps
