@@ -35,6 +35,8 @@ from .variant_validation import validate_variant
 logger = logging.getLogger(__name__)
 
 MAX_RECORDS_PER_GOAL = 6
+# Items the harness fetches itself when records rest on a search summary.
+MAX_HARNESS_FETCHES = 6
 GOAL_MAX_NEW_TOKENS = 4096  # a JSON array of six records with quotes outgrows the 2048 default (second live report)
 
 # The template's sections, in the required order. A goal fills one or two
@@ -515,19 +517,63 @@ class ReportBuilder:
         req = goal["requires_fetch"]
         tool_name = req.get("tool") or next((t.name for t in tools), "")
         self.agent.last_trace["events"].append(f"fetch_reminder:{goal['key']}:{','.join(missing)}")
-        # Name the call to make, as the None reminder does, and give the goal
-        # its own turns to make them: the fourth live report (2026-10-26) got
-        # one turn, answered from the summaries again, and lost four trials.
+        # The harness fetches the items itself rather than asking the model to.
+        # Being told the exact call worked in the first challenge run and not
+        # in the second, which dropped two real recruiting trials the model
+        # had already found (2026-12-31); the identifiers are known, so the
+        # fetch is mechanical and the model keeps only the judgement.
+        tool = next((x for x in tools if x.name == tool_name), None)
+        # What the goal had seen before the fetch: a quote found only here
+        # still rests on the summary, whatever the model says next.
+        before_texts = [c.get("summary", "") for c in self.agent.last_trace["tool_calls"][calls_before:]]
+        fetched_by_id: dict[str, str] = {}
+        fetched = []
+        for ident in missing[:MAX_HARNESS_FETCHES]:
+            if tool is None:
+                break
+            try:
+                summary, _ = self.agent._call_tool(tool, tool_name, {req["argument"]: ident}, f"{goal['key']}_harness_fetch")
+            except Exception as e:
+                logger.warning(f"Harness fetch of {ident} failed: {e}")
+                continue
+            fetched_by_id[ident.upper()] = summary
+            fetched.append(f"{ident}:\n{summary}")
+        if fetched:
+            notice = ("\n\n## Harness notice\nThese records rested on a search summary, so the harness has fetched each "
+                      f"item by its {req['argument']}. Judge each against the text below and quote from it; a record whose "
+                      "item is not in this text or in an earlier result of this section is discarded.\n\n"
+                      + "\n\n".join(fetched))
+        else:
+            notice = ("\n\n## Harness notice\nThese records rest on a search summary, not on the record itself: "
+                      f"{', '.join(missing)}. Call {tool_name} once per item with {req['argument']} set to the identifier "
+                      f"(for example {{\"{req['argument']}\": \"{missing[0]}\"}}), read the criteria it returns, and judge each "
+                      "against them. Then reply with the records; a record whose item was not fetched this way is discarded.")
         text, _ = self.agent.converse(
-            system_prompt + "\n\n## Harness notice\nThese records rest on a search summary, not on the record itself: "
-            f"{', '.join(missing)}. Call {tool_name} once per item with {req['argument']} set to the identifier "
-            f"(for example {{\"{req['argument']}\": \"{missing[0]}\"}}), read the criteria it returns, and judge each "
-            "against them. Then reply with the records; a record whose item was not fetched this way is discarded.",
+            system_prompt + notice,
             f"Build the section: {sections}.", tools, kind=goal["key"] + "_after_fetch_reminder",
             require_evidence=False, max_new_tokens=GOAL_MAX_NEW_TOKENS, stop_on_repetition=False,
             max_turns=len(missing) + 2,
         )
-        return self._parse_records(text) or records
+        new_records = self._parse_records(text) or records
+        if not fetched_by_id:
+            return new_records
+        # The item was fetched for the model, so the quote must come from that
+        # text and not from the summary it already had: a quote in both (the
+        # trial's title, say) leaves the eligibility judgement on the summary.
+        kept = []
+        for r in new_records:
+            ident = str(r.get(req["field"]) or "").strip().upper()
+            body = fetched_by_id.get(ident)
+            quote = str(r.get("quote") or "")
+            if body is not None:
+                in_fetched = self._fragments_in_text(quote, body)
+                in_summary = any(self._fragments_in_text(quote, s) for s in before_texts)
+                if not in_fetched or in_summary:
+                    self.agent.last_trace["events"].append(f"record_dropped:not_fetched:{ident}")
+                    logger.warning(f"Record {ident!r}: the quote is not from the fetched record; dropped")
+                    continue
+            kept.append(r)
+        return kept
 
     @staticmethod
     def _parse_records(text: str) -> list[dict] | None:
