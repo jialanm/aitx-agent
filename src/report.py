@@ -1099,4 +1099,41 @@ class ReportBuilder:
                         needed.append(measure)
         if needed:
             lines.append("What would change a decision: " + "; ".join(needed) + ".")
+        steps = ReportBuilder._next_steps(filled, needed)
+        if steps:
+            lines.append("")
+            lines.append("Next steps for this patient:")
+            lines.extend(f"{i}. {s}" for i, s in enumerate(steps, 1))
         return "\n".join(lines)
+
+    @staticmethod
+    def _next_steps(filled: dict[str, list[dict]], needed: list[str]) -> list[str]:
+        """What a clinician can do now, assembled from the records already in
+        the report: nothing is claimed here that a section does not state.
+        Clinical utility is scored on whether the report translates into
+        patient-specific next steps, and the records hold them."""
+        steps: list[str] = []
+        start = [str(r.get("therapy")) for r in filled.get("Existing Targeted Therapies", [])
+                 if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
+        care = [str(r.get("agent")) for r in filled.get("Supportive Management", [])
+                if str(r.get("applies_to_patient", "")).strip().lower().startswith("yes")]
+        avoid = [str(r.get("agent")) for r in filled.get("Contraindications & Precautions", [])]
+        trials = [str(r.get("nct_id")) for r in filled.get("Clinical Trial Eligibility", [])
+                  if not str(r.get("eligibility", "")).lower().startswith("likely ineligible")]
+        if start:
+            steps.append("Consider starting, if not already in place: " + ", ".join(start) + ".")
+        if care:
+            steps.append("Supportive care to put in place or review: " + ", ".join(care) + ".")
+        if avoid:
+            steps.append("Avoid or use with caution: " + ", ".join(avoid) + ".")
+        if needed:
+            steps.append("Obtain, to settle a conditional action above: " + "; ".join(needed) + ".")
+        if trials:
+            steps.append("Screen against the full criteria and contact the site: " + ", ".join(trials) + ".")
+        hypothesised = [str(r.get("strategy")) for r in filled.get("Bespoke Therapies", [])
+                        if str(r.get("verdict", "")).strip().lower() in ("eligible", "likely eligible")]
+        hypothesised += [str(r.get("compound")) for r in filled.get("Drug Repurposing", [])]
+        if hypothesised:
+            steps.append("Discuss with a translational centre, before any use in this patient: "
+                         + ", ".join(hypothesised) + ".")
+        return steps

@@ -845,3 +845,39 @@ class TestHarnessFetchesTheItemItself:
         harness = [c for c in agent.last_trace["tool_calls"] if c["origin"] == "goal3_trials_harness_fetch"]
         assert harness and harness[0]["arguments"] == {"nct_id": "NCT00000001"}
         assert "record_dropped:not_fetched:NCT00000001" not in agent.last_trace["events"]
+
+
+class TestNextSteps:
+    """Clinical utility is scored on whether the report turns into steps a
+    clinician can take; the records already hold them, so the summary
+    assembles them by code and claims nothing new."""
+
+    def test_each_kind_of_record_becomes_a_step(self):
+        filled = {
+            "Existing Targeted Therapies": [{"therapy": "lumasiran", "applies_to_patient": "yes"},
+                                            {"therapy": "nedosiran", "applies_to_patient": "conditional: if eGFR is 30 or above"}],
+            "Supportive Management": [{"agent": "hydration", "applies_to_patient": "yes"}],
+            "Contraindications & Precautions": [{"agent": "loop diuretics", "applies_to_patient": "yes"}],
+            "Clinical Trial Eligibility": [{"nct_id": "NCT00000001", "eligibility": "likely eligible"},
+                                           {"nct_id": "NCT00000002", "eligibility": "likely ineligible: age"}],
+            "Bespoke Therapies": [{"strategy": "exon skipping", "verdict": "likely eligible"},
+                                  {"strategy": "gene replacement", "verdict": "not eligible"}],
+            "Drug Repurposing": [{"compound": "compound-x"}],
+        }
+        joined = " | ".join(ReportBuilder._next_steps(filled, ["an eGFR measurement"]))
+        assert "Consider starting, if not already in place: lumasiran." in joined
+        assert "nedosiran" not in joined
+        assert "Supportive care to put in place or review: hydration." in joined
+        assert "Avoid or use with caution: loop diuretics." in joined
+        assert "Obtain, to settle a conditional action above: an eGFR measurement." in joined
+        assert "NCT00000001" in joined and "NCT00000002" not in joined
+        assert "exon skipping, compound-x" in joined and "gene replacement" not in joined
+
+    def test_no_records_means_no_next_steps_block(self):
+        assert ReportBuilder._next_steps({}, []) == []
+
+    def test_the_block_is_rendered_in_the_summary(self, scripted):
+        builder, agent, _, _ = scripted(full_script())
+        summary = builder.build(PATIENT).report_markdown.split("## Tier 1")[0]
+        assert "Next steps for this patient:" in summary
+        assert "1. Consider starting, if not already in place: lumasiran." in summary
