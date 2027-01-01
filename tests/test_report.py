@@ -881,3 +881,25 @@ class TestNextSteps:
         summary = builder.build(PATIENT).report_markdown.split("## Tier 1")[0]
         assert "Next steps for this patient:" in summary
         assert "1. Consider starting, if not already in place: lumasiran." in summary
+
+
+class TestAttributeStatedInAnotherForm:
+    """"Not stated in the patient record: age" was printed for a patient the
+    record opens by calling three years old (second challenge run)."""
+
+    @pytest.mark.parametrize("item,context", [
+        ("age", "A 3-year-old male presented with seizure onset"),
+        ("age", "18-month-old female with Baker Gordon Syndrome"),
+        ("age", "The individual is a 14 year old male"),
+        ("weight", "weight 12 kg, poor caloric intake"),
+    ])
+    def test_an_attribute_the_context_gives_in_another_form_is_not_missing(self, item, context):
+        assert report_module.stated_in_context(item, context)
+
+    @pytest.mark.parametrize("item,context", [
+        ("age", "recurrent nephrocalcinosis and chronic kidney disease"),
+        ("eGFR", "chronic kidney disease, creatinine 1.8"),   # a creatinine is not an eGFR
+        ("eGFR", "progressive muscle weakness"),
+    ])
+    def test_an_attribute_the_context_does_not_give_is_missing(self, item, context):
+        assert not report_module.stated_in_context(item, context)

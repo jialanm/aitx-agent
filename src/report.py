@@ -247,6 +247,26 @@ EVALUATOR_INSTRUCTION = (
 # and is given to us, so what it does not say is checkable (patient 6 report,
 # v5: a trial record's eligibility rested on "The patient is already on
 # Lumasiran", which the record nowhere states, and the evaluator accepted it).
+# An attribute the context gives in another form: the second challenge run
+# printed "Not stated in the patient record: age" for a patient the record
+# opens by calling three years old. Only wording counts as equivalent, never
+# derivation: a creatinine is not an eGFR, and in a child the estimate also
+# needs height, so a measurement the record does not give stays missing.
+CONTEXT_EQUIVALENTS = {
+    "age": r"\b\d+[\s-]*(?:year|month|week|day)s?[\s-]*old\b|\baged?\s+\d+",
+    "weight": r"\b\d+\s*(?:kg|kilograms?|lb|pounds?)\b|\bweight\b",
+}
+
+
+def stated_in_context(item: str, context: str) -> bool:
+    """True if the patient record gives this attribute, in any form."""
+    low = item.strip().lower()
+    if low and low in (context or "").lower():
+        return True
+    pattern = CONTEXT_EQUIVALENTS.get(low)
+    return bool(pattern and re.search(pattern, context or "", re.I))
+
+
 PATIENT_FACT_PATTERNS = [
     # One word, not the rest of the sentence: the match is case-insensitive,
     # so a second word would take "and" as part of the name.
@@ -841,7 +861,7 @@ class ReportBuilder:
             for pattern in PATIENT_FACT_PATTERNS:
                 for found in re.findall(pattern, text, re.I):
                     item = found.strip(" .,;")
-                    if item and item.lower() not in context:
+                    if item and not stated_in_context(item, context):
                         unstated.append(item)
             if unstated:
                 label = r.get(goal["label"])
