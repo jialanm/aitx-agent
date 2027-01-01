@@ -147,6 +147,7 @@ class PubMedTool(BaseTool):
             logger.warning(f"PubMed efetch XML did not parse: {e}")
             return []
         articles = []
+        articles.extend(PubMedTool._parse_books(root))
         for art in root.findall(".//PubmedArticle"):
             pmid = art.findtext(".//MedlineCitation/PMID") or ""
             title_el = art.find(".//ArticleTitle")
@@ -169,3 +170,43 @@ class PubMedTool(BaseTool):
                 "year": art.findtext(".//PubDate/Year") or art.findtext(".//PubDate/MedlineDate") or "",
             })
         return articles
+
+    @staticmethod
+    def _parse_books(root) -> list[dict]:
+        """Book chapters, which PubMed returns as PubmedBookArticle rather than
+        PubmedArticle. GeneReviews is a book, so every search whose best hits
+        were its chapters returned nothing and logged "no parsable articles";
+        the management text the report needs was in those records all along
+        (found 2026-12-31, three of the four challenge patients had an empty
+        supportive-care section). A retired chapter is labelled, because its
+        text must not be read as current guidance."""
+        out = []
+        for art in root.findall(".//PubmedBookArticle"):
+            pmid = art.findtext(".//PMID") or ""
+            title_el = art.find(".//BookDocument/ArticleTitle")
+            if title_el is None:
+                title_el = art.find(".//Book/BookTitle")
+            title = "".join(title_el.itertext()).strip() if title_el is not None else "(no title)"
+            book_el = art.find(".//Book/BookTitle")
+            book = "".join(book_el.itertext()).strip() if book_el is not None else ""
+            pieces = []
+            for part in art.findall(".//Abstract/AbstractText"):
+                text = "".join(part.itertext()).strip()
+                label = part.get("Label")
+                pieces.append(f"{label}: {text}" if label else text)
+            abstract = " ".join(pieces)
+            retired = "RETIRED" in title.upper() or "HAS BEEN RETIRED" in abstract.upper()
+            if retired:
+                title = f"{title} [RETIRED CHAPTER: not current guidance]"
+            authors = art.findall(".//AuthorList/Author")
+            first = ""
+            if authors:
+                last, init = authors[0].findtext("LastName") or "", authors[0].findtext("Initials") or ""
+                first = f"{last} {init}".strip() or (authors[0].findtext("CollectiveName") or "")
+            out.append({
+                "pmid": pmid, "title": title, "abstract": abstract,
+                "authors": f"{first} et al." if len(authors) > 1 and first else first,
+                "journal": book or "Book chapter",
+                "year": art.findtext(".//Book/PubDate/Year") or art.findtext(".//ContributionDate/Year") or "",
+            })
+        return out

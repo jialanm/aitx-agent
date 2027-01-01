@@ -84,3 +84,26 @@ def test_gene_mention_count_shows_whether_the_results_are_on_topic(recorded):
     without, _ = PubMedTool().execute(query="GRIN2B loss of function L-serine")
     assert "Articles mentioning" not in without
 
+
+
+def test_a_genereviews_book_chapter_is_parsed_not_dropped():
+    """PubMed returns a GeneReviews chapter as PubmedBookArticle, which the
+    adapter skipped: every search whose best hits were chapters returned
+    nothing, and the management text the report needs was in them
+    (found 2026-12-31). Reply for PMID 20301536 recorded that day."""
+    from pathlib import Path
+    from src.tools.pubmed import PubMedTool
+    xml = (Path(__file__).parent / "fixtures" / "pubmed_bookdocument_20301536.xml").read_text()
+    rows = PubMedTool._parse(xml)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["pmid"] == "20301536"
+    assert row["journal"].startswith("GeneReviews")
+    assert "MANAGEMENT: Treatment of manifestations: Physical and occupational therapy" in row["abstract"]
+
+
+def test_a_retired_chapter_is_labelled_so_it_is_not_read_as_current():
+    from pathlib import Path
+    from src.tools.pubmed import PubMedTool
+    xml = (Path(__file__).parent / "fixtures" / "pubmed_bookdocument_20301536.xml").read_text()
+    assert "[RETIRED CHAPTER: not current guidance]" in PubMedTool._parse(xml)[0]["title"]
