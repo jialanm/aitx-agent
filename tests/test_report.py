@@ -954,3 +954,47 @@ def test_tier1_status_no_longer_allows_investigational():
     goal1 = next(g for g in GOALS if g["key"] == "goal1_existing_targeted")
     assert "investigational" not in goal1["fields"]["status"]
     assert "treats a symptom" in goal1["instruction"]
+
+
+class TestUnopenedChapterList:
+    """A goal that searched GeneReviews, got a list of chapters and never
+    opened one has nothing to quote; in the third challenge run it then
+    answered from memory and all three records were dropped."""
+
+    def test_listed_but_unopened_accessions_are_found(self, scripted):
+        builder, agent, _, _ = scripted(full_script())
+        agent.last_trace["tool_calls"] = [
+            {"tool": "search_genereviews", "arguments": {"gene": "ACTL6B"}, "origin": "model",
+             "summary": "GeneReviews chapters indexed to ACTL6B (2); call again with the accession that matches the patient's phenotype:\n- NBK1250: A chapter (PMID 1)\n- NBK1251: Another chapter (PMID 2)"},
+        ]
+        assert builder._unopened_chapters(0) == ["NBK1250", "NBK1251"]
+
+    def test_an_opened_chapter_is_not_listed_again(self, scripted):
+        builder, agent, _, _ = scripted(full_script())
+        agent.last_trace["tool_calls"] = [
+            {"tool": "search_genereviews", "arguments": {"title": "ataxia overview"}, "origin": "model",
+             "summary": "GeneReviews chapters whose title contains 'ataxia overview' (2):\n- NBK1250: A chapter (PMID 1)\n- NBK1251: Another (PMID 2)"},
+            {"tool": "search_genereviews", "arguments": {"nbk": "NBK1250"}, "origin": "model", "summary": "GeneReviews: A chapter"},
+        ]
+        assert builder._unopened_chapters(0) == ["NBK1251"]
+
+
+class TestUnsettledCriterionMakesATrialConditional:
+    """The evaluator rejected a real recruiting trial because the patient
+    record does not confirm English fluency (fourth challenge run). An
+    unsettled criterion is what a conditional eligibility is for."""
+
+    @pytest.mark.parametrize("reason", [
+        "NOT SUPPORTED\nThe patient record does not confirm whether the family is fluent in English.",
+        "NOT SUPPORTED\nNot stated in the patient record: the patient's weight.",
+        "NOT SUPPORTED\nThe patient record does not state the stage of kidney disease.",
+    ])
+    def test_an_unsettled_objection_is_recognised(self, reason):
+        assert ReportBuilder.UNSETTLED.search(reason)
+
+    @pytest.mark.parametrize("reason", [
+        "NOT SUPPORTED\nThe quote does not name the trial or its criteria.",
+        "NOT SUPPORTED\nThe quote is about a different condition.",
+    ])
+    def test_another_objection_still_drops_the_record(self, reason):
+        assert not ReportBuilder.UNSETTLED.search(reason)

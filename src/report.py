@@ -511,7 +511,33 @@ class ReportBuilder:
             # reminder naming the uncalled tools; the model decides.
             called = {c["tool"] for c in self.agent.last_trace["tool_calls"][calls_before:]}
             uncalled = [t.name for t in tools if t.name not in called and t.name != "genetics_reference"]
-            if uncalled:
+            listed = self._unopened_chapters(calls_before)
+            if listed:
+                # The same move as the trial fetch: the accessions are on the
+                # screen, so the harness opens them. In the third challenge
+                # run a goal searched by title three times, got lists back,
+                # never called again with an accession, and then answered from
+                # memory; all three records were dropped as unsourced.
+                self.agent.last_trace["events"].append(f"chapter_fetch:{goal['key']}:{','.join(listed)}")
+                fetched = []
+                tool = self.agent.tools.get("search_genereviews")
+                for nbk in listed[:MAX_HARNESS_FETCHES]:
+                    try:
+                        text_i, _ = self.agent._call_tool(tool, "search_genereviews", {"nbk": nbk, "section": "management"},
+                                                          f"{goal['key']}_harness_fetch")
+                    except Exception as e:
+                        logger.warning(f"Harness fetch of {nbk} failed: {e}")
+                        continue
+                    fetched.append(text_i)
+                if fetched:
+                    text, _ = self.agent.converse(
+                        system_prompt + "\n\n## Harness notice\nYour previous reply for this section was [] after a search "
+                        "returned a list of chapters that was never opened, so the harness has opened them. Quote from the "
+                        "text below, or reply [] if it gives nothing for this section.\n\n" + "\n\n".join(fetched),
+                        f"Build the section: {sections}.", tools, kind=goal["key"] + "_after_chapter_fetch",
+                        require_evidence=False, max_new_tokens=GOAL_MAX_NEW_TOKENS, stop_on_repetition=False)
+                    records = self._parse_records(text) or []
+            if records == [] and uncalled:
                 self.agent.last_trace["events"].append(f"empty_section_reminder:{goal['key']}:{','.join(uncalled)}")
                 text, _ = self.agent.converse(
                     system_prompt + "\n\n## Harness notice\nYour previous reply for this section was [] before these tools were "
@@ -536,6 +562,24 @@ class ReportBuilder:
             records = self._parse_records(retry.text) or []
         records = self._remind_to_fetch(goal, records, system_prompt, sections, tools, calls_before)
         return records[:MAX_RECORDS_PER_GOAL]
+
+    CHAPTER_LIST = re.compile(r"^GeneReviews chapters (?:indexed to|whose title contains)", re.M)
+
+    def _unopened_chapters(self, calls_before: int) -> list[str]:
+        """Accessions a GeneReviews call listed in this goal and no later call
+        opened. A list carries no text and no evidence, so a section that
+        stops there has nothing to quote."""
+        listed, opened = [], set()
+        for c in self.agent.last_trace["tool_calls"][calls_before:]:
+            if c.get("tool") != "search_genereviews":
+                continue
+            nbk = str((c.get("arguments") or {}).get("nbk") or "").strip().upper()
+            if nbk:
+                opened.add(nbk)
+                continue
+            if self.CHAPTER_LIST.search(c.get("summary", "") or ""):
+                listed += re.findall(r"^- (NBK\d+):", c.get("summary", ""), re.M)
+        return [n for n in dict.fromkeys(listed) if n not in opened]
 
     def _unfetched(self, goal: dict, records: list[dict], calls_before: int) -> list[str]:
         """Record ids the goal never fetched by id, for a goal that requires it."""
@@ -812,6 +856,11 @@ class ReportBuilder:
                 "record_unverified:" + ",".join(f"{n}:{c}" for n, _k, c, _t in claims[:2]))
         return records
 
+    # The evaluator objecting that the patient record leaves a criterion open.
+    UNSETTLED = re.compile(r"patient record does not (?:state|confirm|specify|mention|indicate)"
+                           r"|not stated in the patient record"
+                           r"|does not (?:confirm|specify) whether", re.I)
+
     def _evaluate(self, goal: dict, records: list[dict]) -> list[dict]:
         """A second model call per record, thinking off: does the quoted
         sentence, with the reasoning given if any, support the claim? NOT
@@ -843,6 +892,16 @@ class ReportBuilder:
                 continue
             self.agent._record_turn(f"{goal['key']}_evaluator", 0, verdict)
             supported = verdict.text.strip().upper().startswith("SUPPORTED")
+            if not supported and "eligibility" in goal["fields"] and self.UNSETTLED.search(verdict.text):
+                # The objection is that the patient record does not settle a
+                # criterion, which is what a conditional eligibility is for;
+                # dropping the record loses a real trial instead (the fourth
+                # challenge run lost one over unstated English fluency).
+                reason = verdict.text.split("\n", 1)[-1].strip().rstrip(".")
+                r["eligibility"] = (f"conditional: {reason}" if reason else "conditional: a criterion the patient record does not settle")
+                self.agent.last_trace["events"].append(f"record_made_conditional_by_evaluator:{label}")
+                kept.append(r)
+                continue
             r["evaluator"] = verdict.text.strip()[:300]
             self.agent.last_trace["events"].append(f"record_verdict:{label}:{'SUPPORTED' if supported else 'NOT_SUPPORTED'}")
             if supported:
