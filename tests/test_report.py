@@ -903,3 +903,32 @@ class TestAttributeStatedInAnotherForm:
     ])
     def test_an_attribute_the_context_does_not_give_is_missing(self, item, context):
         assert not report_module.stated_in_context(item, context)
+
+
+class TestTemplateDefinitionsInThePrompt:
+    """Every goal is shown the challenge's own definition of all eight
+    subsections, so an item can be left to the section it belongs to. Our own
+    wording had widened "the underlying molecular defect" to include "the
+    pathway", and four neuropathic-pain drugs were filed as targeted
+    therapies under it (second challenge run)."""
+
+    def test_every_goal_sees_all_eight_definitions_and_is_told_which_it_builds(self, scripted):
+        builder, agent, _, _ = scripted(full_script())
+        builder.build(PATIENT)
+        prompts = [m["content"] for m in agent.last_trace["messages"] if m["role"] == "system"]
+        for goal in GOALS:
+            sections = " and ".join(goal["subsections"])
+            mine = [p for p in prompts if f"You are building only: {sections}." in p]
+            assert mine, f"no prompt for {goal['key']}"
+            for needle in ("Existing Targeted Therapies: Approved or guideline-supported",
+                           "Surveillance is currently excluded",
+                           "including anesthesia risks and clinically relevant medication interactions",
+                           "at least one published report of the therapy administered to a patient",
+                           "Outcome Measures & Ranking"):
+                assert needle in mine[0], f"{needle!r} missing from {goal['key']}"
+
+    def test_goal_one_uses_the_challenge_wording_not_ours(self):
+        goal1 = next(g for g in GOALS if g["key"] == "goal1_existing_targeted")
+        assert "directed at the underlying molecular defect or disease mechanism" in goal1["instruction"]
+        assert "the pathway" not in goal1["instruction"]
+        assert "treats a symptom rather than the defect belongs in Supportive Management" in goal1["instruction"]

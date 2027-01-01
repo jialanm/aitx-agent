@@ -52,6 +52,26 @@ TEMPLATE = [
 # their arguments the harness binds, the instruction, the record fields, the
 # field that names a record, and the claim the evaluator judges. A goal that
 # fills two subsections sorts its records by one field.
+# The challenge's own definition of every subsection, quoted exactly, shown to
+# every goal so the model sees where its section sits among the others. Our
+# own wording for goal 1 had widened "the underlying molecular defect" to
+# "the gene, its protein, the pathway or the disease mechanism", and four
+# neuropathic-pain drugs were filed as targeted therapies under it (second
+# challenge run). Source: aitxchallenge.org, report template, read 2027-01-01.
+TEMPLATE_DEFINITIONS = """Tier 1 \u2014 Established Actions
+- Existing Targeted Therapies: Approved or guideline-supported treatments directed at the underlying molecular defect or disease mechanism.
+- Supportive Management: Standard-of-care pharmacologic or procedural management of symptoms and complications rather than the underlying defect. Surveillance is currently excluded.
+- Contraindications & Precautions: Agents, doses, or procedures to avoid or modify because of the variant or disease, including anesthesia risks and clinically relevant medication interactions.
+
+Tier 2 \u2014 Emerging Actions
+- Clinical Trial Eligibility: Actively recruiting clinical trials for which the patient may qualify, with potential eligibility assessed against the available clinical and molecular criteria.
+- Off-label or Expanded-Access Therapies: Existing therapies that could potentially be accessed outside standard approval for this indication, and for which human treatment precedent exists, such as at least one published report of the therapy administered to a patient with the same gene, disease, or variant context.
+
+Tier 3 \u2014 Hypothesized Actions
+- Bespoke Therapies: Assessment of the variant's amenability to specific DNA- and RNA-directed therapeutic strategies (e.g., ASOs, gene therapies) not already identified as established or emerging, with a verdict and rationale for each.
+- Drug Repurposing: Existing approved or investigational compounds for which no such human treatment precedent exists, but with a mechanistic rationale linking the intervention to the molecular defect.
+- Outcome Measures & Ranking: If any hypothesized actions are recommended: Required preclinical testing, relevant modality-specific safety considerations, and objective and age-appropriate metrics for evaluating safety and efficacy. If multiple hypothesized actions are recommended, rank them with a brief rationale. A full trial protocol is not expected."""
+
 GOALS = [
     {
         "key": "goal1_existing_targeted",
@@ -59,9 +79,9 @@ GOALS = [
         "tools": ["search_genereviews", "search_fda_labels", "search_pubmed", "genetics_reference"],
         "bind": {"search_genereviews": ["gene"], "search_pubmed": ["gene"]},
         "instruction": (
-            "List the targeted therapies that are established for this patient's condition: approved or "
-            "guideline-supported treatments directed at the gene, its protein, the pathway or the disease "
-            "mechanism, and for each say whether this patient's variant qualifies. Start from the disease "
+            "List the approved or guideline-supported treatments directed at the underlying molecular defect "
+            "or disease mechanism, and for each say whether this patient's variant qualifies. A drug that "
+            "treats a symptom rather than the defect belongs in Supportive Management, not here. Start from the disease "
             "chapter, confirm each candidate's indication and variant restrictions in its label, and use "
             "PubMed for a therapy the chapter does not name or that is approved outside the United States. "
             "The patient block's disease context lists the diseases this gene causes and the disease annotated "
@@ -473,14 +493,17 @@ class ReportBuilder:
         already = [f"{sub}: " + ", ".join(str(r.get(by_sub_label(sub))) for r in recs)
                    for sub, recs in filled.items() if recs]
         earlier = ("\n\n## Already recorded in earlier sections (do not repeat these here)\n" + "\n".join(already)) if already else ""
+        sections = " and ".join(goal["subsections"])
         system_prompt = (
             "You are a precision medicine expert assistant building one section of a therapeutic "
             "actionability report for a rare-disease patient, using the tools provided.\n\n"
             f"## Patient\n{patient_block}\n\n### Clinical Context\n{inputs['clinical_context']}\n\n"
+            f"## The report's sections, as the challenge defines them\n{TEMPLATE_DEFINITIONS}\n\n"
+            f"You are building only: {sections}. An item that belongs to another section above is left out; "
+            "that section will record it.\n\n"
             f"## This section's goal\n{goal['instruction']}{earlier}\n\n"
             f"## Output\n{RECORD_FORMAT_NOTE.format(fields=fields)}\n\n{RULES}"
         )
-        sections = " and ".join(goal["subsections"])
         tools = self._tools_for(goal, inputs)
         calls_before = len(self.agent.last_trace["tool_calls"])
         text, _ = self.agent.converse(system_prompt, f"Build the section: {sections}.", tools, kind=goal["key"],
